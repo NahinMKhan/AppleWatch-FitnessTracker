@@ -1,0 +1,31 @@
+# macOS
+.DS_Store
+
+# Xcode, Swift and CocoaPods
+xcuserdata/
+build/
+DerivedData/
+*.xcuserstate
+.build/
+.swiftpm/
+Pods/
+*.mlmodelc/
+
+# Python and Jupyter
+__pycache__/
+*.pyc
+.venv/
+venv/
+.ipynb_checkpoints/
+.env
+
+# Local recordings and derived data
+data/*
+!data/.gitkeep
+*.csv
+
+# Training checkpoints
+*.pt
+*.pth
+
+# Keep exported .mlmodel and .mlpackage files under watch-app/.
