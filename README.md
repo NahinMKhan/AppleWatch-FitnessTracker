@@ -5,8 +5,8 @@ offline from Apple Watch motion. The demo should take under three minutes.
 
 ## Status
 
-The watch app has an exercise picker and a set timer. The phone shows an
-empty recordings screen. Recording, training and automatic logging are planned. Similar wrist movements can be hard to distinguish,
+The watch records labeled sets locally. Phone transfer, training and
+automatic logging are planned. Similar wrist movements can be hard to distinguish,
 especially during leg exercises when the wrist stays still.
 
 ## Folder guide
@@ -27,28 +27,32 @@ then select the watch app scheme and run it on the paired Apple Watch.
 For a simulator check, select the FitnessTracker Watch App scheme and a
 watchOS 10 or newer simulator. The companion requires iOS 17 or newer.
 
-## Try the timer
+## Check the recorder
 
-Pick Biceps curl and tap Start set. Check that the label stays fixed and
-the time advances. Tap End set. Pick Rest, then Walking, and repeat.
-Each interval should start at zero. Ending a set discards its timer.
+1. On a physical watch, pick Biceps curl, tap Start set and allow motion
+   access if prompted. Keep the app open and move your wrist for 10 seconds.
+2. Check that the label stays fixed and the sample count increases. Tap
+   End set. The summary should confirm roughly 500 samples saved. The
+   requested rate is 50 Hz. Actual timing can vary.
+3. Repeat with Rest and Walking. Each timer and count should restart at
+   zero. Backgrounding the app ends the set and saves available samples.
+4. Without device motion, including on simulators without sensors, expect
+   Timer only and no CSV. A zero count means no samples have arrived.
 
-## How it works
+## Recording format
 
-- Watch/WatchApp.swift opens SetView as the watch's first screen.
-- Watch/SetView.swift keeps the selected label and an optional start date
-  in SwiftUI state. A missing date means idle. Starting sets the date,
-  so SwiftUI replaces the picker with a timer. Ending clears the date.
-- Phone/PhoneApp.swift opens the companion's empty recordings screen.
-- FitnessTracker.xcodeproj/project.pbxproj assigns each Swift file to its
-  target and embeds the watch app inside the phone app.
+Watch/SetView.swift controls the timer and exercise picker.
+Watch/MotionRecorder.swift buffers the set in memory until it ends, then
+writes one UTF-8 CSV per nonempty set in the watch app's Documents
+directory. The filename is a UUID. A forced quit can lose an active set.
 
-## How to record data (planned)
+Each row contains the fixed label, Core Motion timestamp in seconds since
+boot, three axes of user acceleration in g (gravity removed), and three
+axes of rotation rate in radians per second. Subtract the first timestamp
+to get elapsed sample time. Check for gaps before training.
 
-1. Choose an exercise, rest or walking on the watch.
-2. Tap Start set, perform the activity, then tap End set.
-3. Share the CSV from the iPhone to your Mac and save it in `data/raw/`.
-4. Keep original files intact. Write processed windows to `data/processed/`.
+The phone does not receive files yet. Once export is available, keep
+original CSVs in `data/raw/` and derived windows in `data/processed/`.
 
 Manual labels are for training. The eventual workout mode should infer
 the exercise automatically. Keep entire sessions together when splitting

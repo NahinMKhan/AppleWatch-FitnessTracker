@@ -4,6 +4,16 @@
 	classes = {};
 	objectVersion = 56;
 	objects = {
+		BBBBBBBBBBBBBBBBBBBBBBB1 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "Watch/MotionRecorder.swift";
+			sourceTree = "<group>";
+		};
+		BBBBBBBBBBBBBBBBBBBBBBB2 = {
+			isa = PBXBuildFile;
+			fileRef = BBBBBBBBBBBBBBBBBBBBBBB1;
+		};
 		AAAAAAAAAAAAAAAAAAAAAAA1 = {
 			isa = PBXProject;
 			buildConfigurationList = AAAAAAAAAAAAAAAAAAAAAA30;
@@ -18,7 +28,7 @@
 		};
 		AAAAAAAAAAAAAAAAAAAAAAA2 = {
 			isa = PBXGroup;
-			children = (AAAAAAAAAAAAAAAAAAAAAAA6, AAAAAAAAAAAAAAAAAAAAAAA7, AAAAAAAAAAAAAAAAAAAAAAA8, AAAAAAAAAAAAAAAAAAAAAAA3, );
+			children = (AAAAAAAAAAAAAAAAAAAAAAA6, AAAAAAAAAAAAAAAAAAAAAAA7, AAAAAAAAAAAAAAAAAAAAAAA8, BBBBBBBBBBBBBBBBBBBBBBB1, AAAAAAAAAAAAAAAAAAAAAAA3, );
 			sourceTree = "<group>";
 		};
 		AAAAAAAAAAAAAAAAAAAAAAA3 = {
@@ -114,7 +124,7 @@
 		AAAAAAAAAAAAAAAAAAAAAA15 = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
-			files = (AAAAAAAAAAAAAAAAAAAAAA12, AAAAAAAAAAAAAAAAAAAAAA13, );
+			files = (AAAAAAAAAAAAAAAAAAAAAA12, AAAAAAAAAAAAAAAAAAAAAA13, BBBBBBBBBBBBBBBBBBBBBBB2, );
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		AAAAAAAAAAAAAAAAAAAAAA17 = {
@@ -239,7 +249,8 @@
 				TARGETED_DEVICE_FAMILY = 4;
 				PRODUCT_BUNDLE_IDENTIFIER = com.nahinmkhan.FitnessTracker.watchkitapp;
 				INFOPLIST_KEY_WKCompanionAppBundleIdentifier = com.nahinmkhan.FitnessTracker;
-				INFOPLIST_KEY_WKApplication = YES;
+				INFOPLIST_KEY_NSMotionUsageDescription = "Record wrist acceleration and rotation during labeled exercise sets.";
+			INFOPLIST_KEY_WKApplication = YES;
 				SKIP_INSTALL = YES;
 			};
 			name = Debug;
@@ -256,7 +267,8 @@
 				TARGETED_DEVICE_FAMILY = 4;
 				PRODUCT_BUNDLE_IDENTIFIER = com.nahinmkhan.FitnessTracker.watchkitapp;
 				INFOPLIST_KEY_WKCompanionAppBundleIdentifier = com.nahinmkhan.FitnessTracker;
-				INFOPLIST_KEY_WKApplication = YES;
+				INFOPLIST_KEY_NSMotionUsageDescription = "Record wrist acceleration and rotation during labeled exercise sets.";
+			INFOPLIST_KEY_WKApplication = YES;
 				SKIP_INSTALL = YES;
 			};
 			name = Release;

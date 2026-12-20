@@ -8,7 +8,7 @@ struct FitnessPhoneApp: App {
                 ContentUnavailableView(
                     "No recordings yet",
                     systemImage: "applewatch",
-                    description: Text("Try the set timer on your Apple Watch. This version does not save motion data.")
+                    description: Text("Recordings stay on your Apple Watch. Phone transfer is planned.")
                 )
                 .navigationTitle("Recordings")
             }
