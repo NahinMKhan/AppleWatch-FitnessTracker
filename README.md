@@ -5,8 +5,9 @@ offline from Apple Watch motion. The demo should take under three minutes.
 
 ## Status
 
-The watch records labeled sets locally. Phone transfer, training and
-automatic logging are planned. Similar wrist movements can be hard to distinguish,
+The watch records motion and set labels for reps-in-reserve (RIR) training.
+The paired iPhone receives CSVs and exports them through the share sheet.
+Rep counts and RIR are entered manually. Similar wrist movements can be hard to distinguish,
 especially during leg exercises when the wrist stays still.
 
 ## Folder guide
@@ -27,35 +28,69 @@ then select the watch app scheme and run it on the paired Apple Watch.
 For a simulator check, select the FitnessTracker Watch App scheme and a
 watchOS 10 or newer simulator. The companion requires iOS 17 or newer.
 
-## Check the recorder
+## Record a workout
 
-1. On a physical watch, tap the exercise name and choose Bicep Curl.
-   Tap Start set and allow motion access if prompted. Keep the app open
-   and move your wrist for 10 seconds.
-2. Check that the label stays fixed and the sample count increases. Tap
-   End set. The summary should confirm roughly 500 samples saved. The
-   requested rate is 50 Hz. Actual timing can vary.
-3. Repeat with Rest and Walking under Other activities. Each timer and
-   count should restart at zero. Backgrounding the app ends the set
-   and saves available samples.
-4. Without device motion, including on simulators without sensors, expect
-   Timer only and no CSV. A zero count means no samples have arrived.
+1. Open the iPhone app once. On the watch, tap **Set 1 …** to see the
+   session and participant. The first session is created automatically.
+   Use **New workout** at the start of each later workout. Use **Add
+   participant** or select a previous ID when switching lifters. This
+   starts a new session. The watch shows six-character ID prefixes.
+2. Tap the exercise name, choose a lift and tap **Weight**. Turn the
+   Digital Crown or tap +/− to adjust in half-pound steps. Use 0 for
+   bodyweight. For consistent
+   labels use the weight of one dumbbell, total loaded bar weight, or
+   the machine's selected weight. The watch remembers each participant's
+   last load per lift. Check it before every set.
+3. Tap **Start set**. With a new exercise the app prompts for weight
+   first. Allow motion access if prompted. Keep the app in the foreground
+   and confirm the sample count advances. Tap **End set**. Backgrounding
+   or a motion error ends the recording and flags it as interrupted.
+4. Tap **Reps** and confirm the number of completed reps, excluding any
+   failed attempt. Enter your estimated reps left (0–4, 5+ or Unsure),
+   select why you stopped and tap **Save**. Choose **Failed next rep** only
+   for an actual unsuccessful attempt. A self-reported 0 alone does not
+   establish that an attempt failed. Rest and Walking save automatically
+   without lifting labels.
+5. The set number advances per exercise. The session menu shows rest since
+   the last saved lift ended. Time spent reviewing counts toward rest.
+   Rest and Walking intervals don't reset it.
+6. The phone groups recordings by session. Tap a recording, **Export**
+   beside a session, or **Export all**, then AirDrop to your Mac. Keep the
+   original CSVs in `data/raw/`. The set menu shows pending deliveries
+   and offers retry or resend. Existing watch CSVs also sync. Originals
+   remain in the watch's Documents directory after phone receipt.
 
-## Recording format
+**Heart rate** is off by default. Enable it in the session menu and grant
+read access to include available HealthKit samples in the exported CSV.
+The recorder doesn't start a HealthKit workout. Readings may be sparse or
+absent. Switching participants turns this option off.
 
-Watch/SetView.swift controls the timer and exercise picker.
-Watch/MotionRecorder.swift buffers the set in memory until it ends, then
-writes one UTF-8 CSV per nonempty set in the watch app's Documents
-directory. The filename is a UUID. A forced quit can lose an active set.
+Use physical paired devices for motion and WatchConnectivity file delivery.
+A simulator with no motion shows **Timer only** and creates no recording.
+An active set is buffered in memory. After a nonempty set ends, a draft
+persists through review until saved or discarded.
 
-Each row contains the fixed label, Core Motion timestamp in seconds since
-boot, three axes of user acceleration in g (gravity removed), and three
-axes of rotation rate in radians per second. Subtract the first timestamp
-to get elapsed sample time. Check for gaps before training.
+## Training CSV
 
-The phone does not receive files yet. Once export is available, keep
-original CSVs in `data/raw/` and derived windows in `data/processed/`.
+Each nonempty saved interval produces one `<set_id>.csv` with a header and
+one row per motion sample. The watch requests 50 Hz. Check actual timing
+and gaps with `elapsed_s`. The first eight-column recorder format still
+exports, with no RIR labels. New lifting sets use lb. Previously saved
+files and drafts retain their original units.
 
-Manual labels are for training. The eventual workout mode should infer
-the exercise automatically. Keep entire sessions together when splitting
-training and test data. Back up recordings separately from Git.
+| Columns | Meaning |
+| --- | --- |
+| `participant_id`, `session_id`, `set_id` | UUIDs for grouping and deduplication |
+| `label`, `weight`, `unit`, `set_number` | Activity, external load and set within exercise |
+| `start_utc`, `end_utc`, `rest_s` | ISO timestamps and seconds since previous lift, blank for first lift |
+| `end_trigger` | manual, background or motion_error |
+| `completed_reps`, `reported_rir`, `stop_reason` | Set-level labels. Treat 5+ as a lower bound and unknown as missing |
+| `uptime_s`, `elapsed_s` | Core Motion timestamp and seconds since set start |
+| `ax_g` … `az_g`, `gx_rad_s` … `gz_rad_s` | User acceleration in g and rotation rate in rad/s |
+| `gravity_x_g` … `gravity_z_g`, `qx` … `qw` | Gravity in g and Core Motion attitude quaternion |
+| `heart_rate_bpm`, `heart_rate_elapsed_s` | Latest available in-set pulse and its time. Repeated timestamps refer to one reading |
+
+Review interrupted sets before training. Keep the outcome columns and full
+set duration out of live prediction features. Split by session, or by
+participant when testing generalization to new lifters. Back up recordings
+separately from Git.

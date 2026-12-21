@@ -4,6 +4,66 @@
 	classes = {};
 	objectVersion = 56;
 	objects = {
+		CCCCCCCCCCCCCCCCCCCCCC00 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "RecordingSync.swift";
+			sourceTree = "<group>";
+		};
+		CCCCCCCCCCCCCCCCCCCCCC10 = {
+			isa = PBXBuildFile;
+			fileRef = CCCCCCCCCCCCCCCCCCCCCC00;
+		};
+		CCCCCCCCCCCCCCCCCCCCCC20 = {
+			isa = PBXBuildFile;
+			fileRef = CCCCCCCCCCCCCCCCCCCCCC00;
+		};
+		CCCCCCCCCCCCCCCCCCCCCC01 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "Watch/Recording.swift";
+			sourceTree = "<group>";
+		};
+		CCCCCCCCCCCCCCCCCCCCCC11 = {
+			isa = PBXBuildFile;
+			fileRef = CCCCCCCCCCCCCCCCCCCCCC01;
+		};
+		CCCCCCCCCCCCCCCCCCCCCC02 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "Watch/HeartRate.swift";
+			sourceTree = "<group>";
+		};
+		CCCCCCCCCCCCCCCCCCCCCC12 = {
+			isa = PBXBuildFile;
+			fileRef = CCCCCCCCCCCCCCCCCCCCCC02;
+		};
+		CCCCCCCCCCCCCCCCCCCCCC03 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "Watch/WorkoutView.swift";
+			sourceTree = "<group>";
+		};
+		CCCCCCCCCCCCCCCCCCCCCC13 = {
+			isa = PBXBuildFile;
+			fileRef = CCCCCCCCCCCCCCCCCCCCCC03;
+		};
+		CCCCCCCCCCCCCCCCCCCCCC04 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "Watch/ReviewView.swift";
+			sourceTree = "<group>";
+		};
+		CCCCCCCCCCCCCCCCCCCCCC14 = {
+			isa = PBXBuildFile;
+			fileRef = CCCCCCCCCCCCCCCCCCCCCC04;
+		};
+		CCCCCCCCCCCCCCCCCCCCCC05 = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.plist.entitlements;
+			path = "Watch/Watch.entitlements";
+			sourceTree = "<group>";
+		};
 		BBBBBBBBBBBBBBBBBBBBBBB1 = {
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
@@ -28,7 +88,7 @@
 		};
 		AAAAAAAAAAAAAAAAAAAAAAA2 = {
 			isa = PBXGroup;
-			children = (AAAAAAAAAAAAAAAAAAAAAAA6, AAAAAAAAAAAAAAAAAAAAAAA7, AAAAAAAAAAAAAAAAAAAAAAA8, BBBBBBBBBBBBBBBBBBBBBBB1, AAAAAAAAAAAAAAAAAAAAAAA3, );
+			children = (AAAAAAAAAAAAAAAAAAAAAAA6, CCCCCCCCCCCCCCCCCCCCCC01, CCCCCCCCCCCCCCCCCCCCCC02, CCCCCCCCCCCCCCCCCCCCCC03, CCCCCCCCCCCCCCCCCCCCCC00, CCCCCCCCCCCCCCCCCCCCCC04, CCCCCCCCCCCCCCCCCCCCCC05, BBBBBBBBBBBBBBBBBBBBBBB1, AAAAAAAAAAAAAAAAAAAAAAA7, AAAAAAAAAAAAAAAAAAAAAAA8, AAAAAAAAAAAAAAAAAAAAAAA3, );
 			sourceTree = "<group>";
 		};
 		AAAAAAAAAAAAAAAAAAAAAAA3 = {
@@ -88,7 +148,7 @@
 		AAAAAAAAAAAAAAAAAAAAAA14 = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
-			files = (AAAAAAAAAAAAAAAAAAAAAA11, );
+			files = (AAAAAAAAAAAAAAAAAAAAAA11, CCCCCCCCCCCCCCCCCCCCCC20, );
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		AAAAAAAAAAAAAAAAAAAAAA16 = {
@@ -124,7 +184,7 @@
 		AAAAAAAAAAAAAAAAAAAAAA15 = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
-			files = (AAAAAAAAAAAAAAAAAAAAAA12, AAAAAAAAAAAAAAAAAAAAAA13, BBBBBBBBBBBBBBBBBBBBBBB2, );
+			files = (AAAAAAAAAAAAAAAAAAAAAA12, AAAAAAAAAAAAAAAAAAAAAA13, BBBBBBBBBBBBBBBBBBBBBBB2, CCCCCCCCCCCCCCCCCCCCCC10, CCCCCCCCCCCCCCCCCCCCCC11, CCCCCCCCCCCCCCCCCCCCCC12, CCCCCCCCCCCCCCCCCCCCCC13, CCCCCCCCCCCCCCCCCCCCCC14, );
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		AAAAAAAAAAAAAAAAAAAAAA17 = {
@@ -245,12 +305,14 @@
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				INFOPLIST_KEY_CFBundleDisplayName = FitnessTracker;
 				SDKROOT = watchos;
+				CODE_SIGN_ENTITLEMENTS = Watch/Watch.entitlements;
+				INFOPLIST_KEY_NSHealthShareUsageDescription = "Include heart rate readings from your set in the training CSV sent to your paired iPhone.";
 				WATCHOS_DEPLOYMENT_TARGET = 10.0;
 				TARGETED_DEVICE_FAMILY = 4;
 				PRODUCT_BUNDLE_IDENTIFIER = com.nahinmkhan.FitnessTracker.watchkitapp;
 				INFOPLIST_KEY_WKCompanionAppBundleIdentifier = com.nahinmkhan.FitnessTracker;
 				INFOPLIST_KEY_NSMotionUsageDescription = "Record wrist acceleration and rotation during labeled exercise sets.";
-			INFOPLIST_KEY_WKApplication = YES;
+				INFOPLIST_KEY_WKApplication = YES;
 				SKIP_INSTALL = YES;
 			};
 			name = Debug;
@@ -263,12 +325,14 @@
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				INFOPLIST_KEY_CFBundleDisplayName = FitnessTracker;
 				SDKROOT = watchos;
+				CODE_SIGN_ENTITLEMENTS = Watch/Watch.entitlements;
+				INFOPLIST_KEY_NSHealthShareUsageDescription = "Include heart rate readings from your set in the training CSV sent to your paired iPhone.";
 				WATCHOS_DEPLOYMENT_TARGET = 10.0;
 				TARGETED_DEVICE_FAMILY = 4;
 				PRODUCT_BUNDLE_IDENTIFIER = com.nahinmkhan.FitnessTracker.watchkitapp;
 				INFOPLIST_KEY_WKCompanionAppBundleIdentifier = com.nahinmkhan.FitnessTracker;
 				INFOPLIST_KEY_NSMotionUsageDescription = "Record wrist acceleration and rotation during labeled exercise sets.";
-			INFOPLIST_KEY_WKApplication = YES;
+				INFOPLIST_KEY_WKApplication = YES;
 				SKIP_INSTALL = YES;
 			};
 			name = Release;

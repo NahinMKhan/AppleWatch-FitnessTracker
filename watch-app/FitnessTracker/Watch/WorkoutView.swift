@@ -1,0 +1,134 @@
+import SwiftUI
+import HealthKit
+
+struct WeightView: View {
+    @State private var entry: Double
+    private let maxWeight = 3500.0
+    @FocusState private var focused: Bool
+    let startAfter: Bool
+    let save: (Load) -> Void
+
+    init(initial: Load, startAfter: Bool, save: @escaping (Load) -> Void) {
+        _entry = State(initialValue: initial.pounds.weight)
+        self.startAfter = startAfter
+        self.save = save
+    }
+
+    private var weight: Double { (entry * 2).rounded() / 2 }
+
+    var body: some View {
+        VStack(spacing: 14) {
+            HStack(spacing: 2) {
+                adjustment("minus", amount: -0.5)
+                Text(weight == 0 ? "Bodyweight" : "\(weight.formatted()) lb")
+                    .font(.system(.title2, design: .rounded, weight: .medium))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.58)
+                    .frame(maxWidth: .infinity)
+                adjustment("plus", amount: 0.5)
+            }
+            .focusable()
+            .focused($focused)
+            .digitalCrownRotation($entry, from: 0, through: maxWeight, by: 0.5,
+                                  sensitivity: .high, isContinuous: false, isHapticFeedbackEnabled: true)
+            .onAppear { focused = true }
+
+            ActionButton(title: startAfter ? "Start set" : "Done", icon: startAfter ? "play.fill" : "checkmark") {
+                save(Load(weight: weight))
+            }
+        }
+        .padding(.horizontal, 7)
+        .navigationTitle("Weight")
+    }
+
+    private func adjustment(_ symbol: String, amount: Double) -> some View {
+        Button {
+            entry = min(maxWeight, max(0, weight + amount))
+        } label: {
+            Image(systemName: symbol)
+                .frame(width: 36, height: 36)
+                .background(RecorderStyle.surface, in: Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(amount < 0 ? "Decrease weight" : "Increase weight")
+    }
+}
+
+struct WorkoutView: View {
+    @ObservedObject var recorder: MotionRecorder
+    @ObservedObject private var sync = RecordingSync.shared
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage("heartRate") private var heartRate = false
+    @State private var newParticipant: UUID?
+    @State private var warning: String?
+
+    var body: some View {
+        List {
+            Group {
+                Section("Session · \(recorder.workout.id.uuidString.prefix(6))") {
+                    if let end = recorder.workout.lastEnd {
+                        HStack {
+                            Text("Rest")
+                            Spacer()
+                            Text(end, style: .timer).monospacedDigit()
+                        }
+                    }
+                    Button("New workout") { newParticipant = recorder.workout.participant }
+                }
+                Section("Participant") {
+                    ForEach(recorder.participants, id: \.self) { person in
+                        Button {
+                            if person != recorder.workout.participant { newParticipant = person }
+                        } label: {
+                            HStack {
+                                Text(String(person.uuidString.prefix(6)))
+                                Spacer()
+                                if person == recorder.workout.participant { Image(systemName: "checkmark") }
+                            }
+                        }
+                    }
+                    Button("Add participant") { newParticipant = UUID() }
+                }
+                Section("Sensors") {
+                    Button {
+                        if heartRate {
+                            heartRate = false
+                        } else {
+                            Task {
+                                do {
+                                    try await HeartRate.requestAccess()
+                                    heartRate = true
+                                } catch { warning = error.localizedDescription }
+                            }
+                        }
+                    } label: {
+                        LabeledContent("Heart rate", value: heartRate ? "On" : "Off")
+                    }
+                    .disabled(!HKHealthStore.isHealthDataAvailable())
+                    Text("Include available heart rate readings in CSVs sent to your iPhone.")
+                        .font(.caption2).foregroundStyle(.secondary)
+                }
+                Section("iPhone sync") {
+                    Text("\(sync.pendingCount) awaiting delivery")
+                    if let error = sync.error { Text(error).font(.caption) }
+                    Button("Retry pending") { sync.sendPending() }
+                    Button("Resend all") { sync.sendPending(resendAll: true) }
+                }
+            }
+            .recorderRow()
+        }
+        .confirmationDialog("Start a new workout?", isPresented: Binding(
+            get: { newParticipant != nil }, set: { if !$0 { newParticipant = nil } }
+        ), titleVisibility: .visible, presenting: newParticipant) { person in
+            Button("Start new workout") {
+                if person != recorder.workout.participant { heartRate = false }
+                recorder.newWorkout(for: person)
+                dismiss()
+            }
+        } message: { _ in Text("Set numbers and rest will reset. Saved recordings stay on the watch.") }
+        .alert("Heart rate", isPresented: Binding(get: { warning != nil }, set: { _ in warning = nil })) {
+            Button("OK") {}
+        } message: { Text(warning ?? "") }
+    }
+}

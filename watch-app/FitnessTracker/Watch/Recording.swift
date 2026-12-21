@@ -1,0 +1,120 @@
+import Foundation
+
+struct Load: Codable, Equatable {
+    var weight: Double = 0
+    var unit = "lb"
+
+    var pounds: Load {
+        guard unit == "kg" else { return self }
+        let pounds = Measurement(value: weight, unit: UnitMass.kilograms).converted(to: .pounds).value
+        return Load(weight: (pounds * 2).rounded() / 2)
+    }
+
+    var display: String {
+        weight == 0 ? "Bodyweight" : "\(weight.formatted()) \(unit)"
+    }
+}
+
+struct Workout: Codable {
+    var participant = UUID()
+    private(set) var id = UUID()
+    var setCounts: [String: Int] = [:]
+    var lastEnd: Date?
+
+    func nextSet(for exercise: String) -> Int {
+        setCounts[exercise, default: 0] + 1
+    }
+
+    mutating func finish(_ set: Recording) {
+        guard set.session == id, let number = set.number else { return }
+        setCounts[set.exercise] = number
+        lastEnd = set.end
+    }
+}
+
+struct Sample: Codable {
+    let uptime: Double
+    let values: [Double]
+}
+
+enum StopReason: String, CaseIterable, Codable {
+    case failed = "Failed next rep"
+    case form = "Form broke down"
+    case target = "Reached target"
+    case voluntary = "Stopped voluntarily"
+    case other = "Other"
+}
+
+struct Review: Codable {
+    var reps: Int?
+    var rir: String?
+    var reason: StopReason?
+
+    var complete: Bool { reps != nil && rir != nil && reason != nil }
+}
+
+struct Pulse: Codable {
+    let date: Date
+    let bpm: Double
+}
+
+struct Recording: Codable {
+    let id: UUID
+    let participant: UUID
+    let session: UUID
+    let exercise: String
+    let load: Load?
+    let number: Int?
+    let rest: Double?
+    let start: Date
+    let startUptime: Double
+    let includeHeartRate: Bool
+    var end: Date?
+    var trigger = "manual"
+    var samples: [Sample] = []
+    var review = Review()
+
+    init(workout: Workout, exercise: String, load: Load?, includeHeartRate: Bool,
+         start: Date = Date(), uptime: Double = ProcessInfo.processInfo.systemUptime) {
+        id = UUID()
+        participant = workout.participant
+        session = workout.id
+        self.exercise = exercise
+        self.load = load
+        number = load == nil ? nil : workout.nextSet(for: exercise)
+        rest = load == nil ? nil : workout.lastEnd.map { max(0, start.timeIntervalSince($0)) }
+        self.start = start
+        startUptime = uptime
+        self.includeHeartRate = includeHeartRate
+    }
+
+    // All text fields originate from fixed choices, UUIDs or ISO timestamps.
+    func csv(pulses: [Pulse]) -> String {
+        let format = ISO8601DateFormatter()
+        format.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let fields = [
+            exercise, participant.uuidString, session.uuidString, id.uuidString,
+            format.string(from: start), end.map(format.string(from:)) ?? "", trigger,
+            number.map(String.init) ?? "", rest.map { String($0) } ?? "",
+            load.map { String($0.weight) } ?? "", load?.unit ?? "",
+            review.reps.map(String.init) ?? "", review.rir ?? "", review.reason?.rawValue ?? ""
+        ]
+        let metadata = fields.joined(separator: ",")
+        var output = "label,participant_id,session_id,set_id,start_utc,end_utc,end_trigger,set_number,rest_s,weight,unit,completed_reps,reported_rir,stop_reason,uptime_s,elapsed_s,ax_g,ay_g,az_g,gx_rad_s,gy_rad_s,gz_rad_s,gravity_x_g,gravity_y_g,gravity_z_g,qx,qy,qz,qw,heart_rate_bpm,heart_rate_elapsed_s\n"
+        var pulseIndex = 0
+        for sample in samples {
+            let elapsed = sample.uptime - startUptime
+            while pulseIndex < pulses.count && pulses[pulseIndex].date.timeIntervalSince(start) <= elapsed {
+                pulseIndex += 1
+            }
+            let motion = sample.values.map { String($0) }.joined(separator: ",")
+            var heart = ","
+            if pulseIndex > 0 {
+                let pulse = pulses[pulseIndex - 1]
+                heart = "\(pulse.bpm),\(pulse.date.timeIntervalSince(start))"
+            }
+            output += "\(metadata),\(sample.uptime),\(elapsed),\(motion),\(heart)\n"
+        }
+        return output
+    }
+}

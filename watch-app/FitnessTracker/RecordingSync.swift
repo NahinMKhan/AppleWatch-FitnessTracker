@@ -1,0 +1,129 @@
+import Combine
+import Foundation
+import WatchConnectivity
+
+enum RecordingFiles {
+    static func url(_ id: UUID) -> URL {
+        URL.documentsDirectory.appendingPathComponent(id.uuidString + ".csv")
+    }
+
+    static func all() throws -> [URL] {
+        try FileManager.default.contentsOfDirectory(at: .documentsDirectory, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "csv" && UUID(uuidString: $0.deletingPathExtension().lastPathComponent) != nil }
+    }
+
+    static func excludeFromBackup(_ file: URL) {
+        var url = file
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? url.setResourceValues(values)
+    }
+}
+
+final class RecordingSync: NSObject, ObservableObject, WCSessionDelegate {
+    static let shared = RecordingSync()
+    @Published var error: String?
+
+    func activate() {
+        guard WCSession.isSupported() else { return }
+        let session = WCSession.default
+        session.delegate = self
+        session.activate()
+        #if os(iOS)
+        reload()
+        #endif
+    }
+
+    func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState,
+                 error: Error?) {
+        DispatchQueue.main.async {
+            self.error = error?.localizedDescription
+            #if os(watchOS)
+            if activationState == .activated { self.sendPending() }
+            #endif
+        }
+    }
+
+    #if os(watchOS)
+    @Published private(set) var pendingCount = 0
+    private var delivered = Set(UserDefaults.standard.stringArray(forKey: "delivered") ?? [])
+
+    // Keep originals until and after the phone confirms durable storage.
+    func sendPending(resendAll: Bool = false) {
+        do {
+            if resendAll {
+                delivered.removeAll()
+                UserDefaults.standard.removeObject(forKey: "delivered")
+            }
+            let files = try RecordingFiles.all().filter { !delivered.contains($0.lastPathComponent) }
+            pendingCount = files.count
+            guard !files.isEmpty, WCSession.isSupported() else { return }
+            let session = WCSession.default
+            guard session.activationState == .activated else { return }
+            guard session.isCompanionAppInstalled else {
+                error = "Install the companion on iPhone."
+                return
+            }
+            error = nil
+            let sending = Set(session.outstandingFileTransfers.map { $0.file.fileURL.lastPathComponent })
+            for file in files where !sending.contains(file.lastPathComponent) {
+                session.transferFile(file, metadata: ["name": file.lastPathComponent])
+            }
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any]) {
+        guard let name = userInfo["stored"] as? String else { return }
+        DispatchQueue.main.async {
+            if self.delivered.insert(name).inserted {
+                UserDefaults.standard.set(Array(self.delivered), forKey: "delivered")
+                self.pendingCount = max(0, self.pendingCount - 1)
+            }
+        }
+    }
+
+    func session(_ session: WCSession, didFinish fileTransfer: WCSessionFileTransfer, error: Error?) {
+        if let error {
+            DispatchQueue.main.async { self.error = error.localizedDescription }
+        }
+    }
+
+    func sessionCompanionAppInstalledDidChange(_ session: WCSession) {
+        DispatchQueue.main.async { self.sendPending() }
+    }
+
+    #else
+    @Published private(set) var files: [PhoneRecording] = []
+
+    func sessionDidBecomeInactive(_ session: WCSession) {}
+    func sessionDidDeactivate(_ session: WCSession) { session.activate() }
+
+    func session(_ session: WCSession, didReceive file: WCSessionFile) {
+        guard let name = file.metadata?["name"] as? String,
+              let id = UUID(uuidString: String(name.dropLast(4))),
+              name == id.uuidString + ".csv" else { return }
+        do {
+            let destination = RecordingFiles.url(id)
+            // WatchConnectivity removes its temporary file as soon as this callback returns.
+            if !FileManager.default.fileExists(atPath: destination.path) {
+                try FileManager.default.moveItem(at: file.fileURL, to: destination)
+                RecordingFiles.excludeFromBackup(destination)
+            }
+            session.transferUserInfo(["stored": name])
+            DispatchQueue.main.async { self.reload() }
+        } catch {
+            DispatchQueue.main.async { self.error = "Could not store recording. \(error.localizedDescription)" }
+        }
+    }
+
+    func reload() {
+        do {
+            files = try RecordingFiles.all().map(PhoneRecording.init).sorted { $0.date > $1.date }
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+    #endif
+}
