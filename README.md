@@ -29,13 +29,15 @@ watchOS 10 or newer simulator. The companion requires iOS 17 or newer.
 
 ## Check the recorder
 
-1. On a physical watch, pick Biceps curl, tap Start set and allow motion
-   access if prompted. Keep the app open and move your wrist for 10 seconds.
+1. On a physical watch, tap the exercise name and choose Bicep Curl.
+   Tap Start set and allow motion access if prompted. Keep the app open
+   and move your wrist for 10 seconds.
 2. Check that the label stays fixed and the sample count increases. Tap
    End set. The summary should confirm roughly 500 samples saved. The
    requested rate is 50 Hz. Actual timing can vary.
-3. Repeat with Rest and Walking. Each timer and count should restart at
-   zero. Backgrounding the app ends the set and saves available samples.
+3. Repeat with Rest and Walking under Other activities. Each timer and
+   count should restart at zero. Backgrounding the app ends the set
+   and saves available samples.
 4. Without device motion, including on simulators without sensors, expect
    Timer only and no CSV. A zero count means no samples have arrived.
 
