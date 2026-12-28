@@ -42,9 +42,11 @@ watchOS 10 or newer simulator. The companion requires iOS 17 or newer.
    the machine's selected weight. The watch remembers each participant's
    last load per lift. Check it before every set.
 3. Tap **Start set**. With a new exercise the app prompts for weight
-   first. Allow motion access if prompted. Keep the app in the foreground
-   and confirm the sample count advances. Tap **End set**. Backgrounding
-   or a motion error ends the recording and flags it as interrupted.
+   first. Allow Motion and Workouts when prompted.
+   Wait for the sample count to advance before moving. The watch runs a
+   HealthKit session until **End set**, including while your wrist is down.
+   Avoid starting another workout at the same time. If the review warns
+   about missing motion, repeat the set before using it for training.
 4. Tap **Reps** and confirm the number of completed reps, excluding any
    failed attempt. Enter your estimated reps left (0–4, 5+ or Unsure),
    select why you stopped and tap **Save**. Choose **Failed next rep** only
@@ -62,11 +64,11 @@ watchOS 10 or newer simulator. The companion requires iOS 17 or newer.
 
 **Heart rate** is off by default. Enable it in the session menu and grant
 read access to include available HealthKit samples in the exported CSV.
-The recorder doesn't start a HealthKit workout. Readings may be sparse or
+The session does not save a workout to Health. Readings may be sparse or
 absent. Switching participants turns this option off.
 
 Use physical paired devices for motion and WatchConnectivity file delivery.
-A simulator with no motion shows **Timer only** and creates no recording.
+A simulator with no motion cannot start recording.
 An active set is buffered in memory. After a nonempty set ends, a draft
 persists through review until saved or discarded.
 
@@ -83,7 +85,7 @@ files and drafts retain their original units.
 | `participant_id`, `session_id`, `set_id` | UUIDs for grouping and deduplication |
 | `label`, `weight`, `unit`, `set_number` | Activity, external load and set within exercise |
 | `start_utc`, `end_utc`, `rest_s` | ISO timestamps and seconds since previous lift, blank for first lift |
-| `end_trigger` | manual, background or motion_error |
+| `end_trigger` | manual, motion_gap, motion_error, workout_interrupted, workout_error or legacy background |
 | `completed_reps`, `reported_rir`, `stop_reason` | Set-level labels. Treat 5+ as a lower bound and unknown as missing |
 | `uptime_s`, `elapsed_s` | Core Motion timestamp and seconds since set start |
 | `ax_g` … `az_g`, `gx_rad_s` … `gz_rad_s` | User acceleration in g and rotation rate in rad/s |

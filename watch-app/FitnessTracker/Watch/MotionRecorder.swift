@@ -1,9 +1,10 @@
 import CoreMotion
 import Foundation
 import Combine
+import HealthKit
 
 @MainActor
-final class MotionRecorder: ObservableObject {
+final class MotionRecorder: NSObject, ObservableObject {
     @Published private(set) var workout: Workout
     @Published private(set) var participants: [UUID]
     @Published private(set) var startedAt: Date?
@@ -23,11 +24,12 @@ final class MotionRecorder: ObservableObject {
     private var unreadableDraft = false
     private let defaults = UserDefaults.standard
 
-    init() {
+    override init() {
         let decoder = JSONDecoder()
         let current = defaults.data(forKey: "workout").flatMap { try? decoder.decode(Workout.self, from: $0) } ?? Workout()
         workout = current
         participants = defaults.data(forKey: "participants").flatMap { try? decoder.decode([UUID].self, from: $0) } ?? [current.participant]
+        super.init()
         persistWorkout()
         if FileManager.default.fileExists(atPath: draftURL.path) {
             do {
@@ -79,42 +81,107 @@ final class MotionRecorder: ObservableObject {
         defaults.set(try? JSONEncoder().encode(load.pounds), forKey: key(exercise))
     }
 
+    @Published private(set) var preparing = false
+    private let health = HKHealthStore()
+    private var session: HKWorkoutSession?
+    private var request: Recording?
+    private var capture: SampleBuffer?
+    private let sensorQueue: OperationQueue = {
+        let queue = OperationQueue()
+        queue.maxConcurrentOperationCount = 1
+        queue.qualityOfService = .userInitiated
+        return queue
+    }()
+
     func start(exercise: String, load: Load?, heartRate: Bool) {
-        guard active == nil, pending == nil else { return }
+        guard active == nil, pending == nil, !preparing else { return }
         guard !unreadableDraft else {
             message = "Previous set is unavailable. Unlock the watch and reopen the app to retry."
             return
         }
-        let recording = Recording(workout: workout, exercise: exercise, load: load?.pounds, includeHeartRate: heartRate)
+        guard manager.isDeviceMotionAvailable else {
+            message = "Motion is unavailable. Recording did not start."
+            return
+        }
+        preparing = true
+        let plan = Recording(workout: workout, exercise: exercise, load: load?.pounds, includeHeartRate: heartRate)
+        request = plan
+        Task {
+            do {
+                let type = HKObjectType.workoutType()
+                try await health.requestAuthorization(toShare: [type], read: [])
+                guard request?.id == plan.id else { return }
+                guard health.authorizationStatus(for: type) == .sharingAuthorized else {
+                    cancelStart("Allow Workouts for FitnessTracker in Health settings to record with your wrist down.")
+                    return
+                }
+                let config = HKWorkoutConfiguration()
+                config.activityType = exercise == "Walking" ? .walking : .traditionalStrengthTraining
+                let run = try HKWorkoutSession(healthStore: health, configuration: config)
+                session = run
+                run.delegate = self
+                run.startActivity(with: Date())
+            } catch {
+                if request?.id == plan.id { cancelStart(error.localizedDescription) }
+            }
+        }
+    }
+
+    func cancelStart(_ reason: String? = nil) {
+        guard preparing else { return }
+        request = nil
+        preparing = false
+        session?.end()
+        session = nil
+        message = reason
+    }
+
+    private func beginMotion() {
+        guard let plan = request else { return }
+        request = nil
+        preparing = false
+        let recording = Recording(workout: workout, exercise: plan.exercise, load: plan.load,
+                                  includeHeartRate: plan.includeHeartRate)
         active = recording
         startedAt = recording.start
-        guard manager.isDeviceMotionAvailable else { return }
         count = 0
+        let buffer = SampleBuffer()
+        capture = buffer
         let id = recording.id
+        let origin = recording.startUptime
         manager.deviceMotionUpdateInterval = 1.0 / 50
-        manager.startDeviceMotionUpdates(to: .main) { [weak self] motion, error in
-            guard let self, self.active?.id == id else { return }
+        manager.startDeviceMotionUpdates(to: sensorQueue) { @Sendable [weak self] motion, error in
             guard error == nil, let motion else {
-                self.stop(trigger: "motion_error")
+                Task { @MainActor in
+                    if self?.active?.id == id { self?.stop(trigger: "motion_error") }
+                }
                 return
             }
-            guard motion.timestamp >= recording.startUptime else { return }
+            guard motion.timestamp >= origin else { return }
             let a = motion.userAcceleration
             let g = motion.rotationRate
             let gravity = motion.gravity
             let q = motion.attitude.quaternion
-            self.active?.samples.append(Sample(uptime: motion.timestamp, values: [
+            let n = buffer.append(Sample(uptime: motion.timestamp, values: [
                 a.x, a.y, a.z, g.x, g.y, g.z, gravity.x, gravity.y, gravity.z, q.x, q.y, q.z, q.w
             ]))
-            self.count = self.active?.samples.count
+            if n == 1 || n.isMultiple(of: 10) {
+                Task { @MainActor in
+                    if self?.active?.id == id { self?.count = n }
+                }
+            }
         }
     }
 
     func stop(trigger: String = "manual") {
         guard var recording = active else { return }
-        manager.stopDeviceMotionUpdates()
         recording.end = Date()
-        recording.trigger = trigger
+        manager.stopDeviceMotionUpdates()
+        recording.samples = capture?.snapshot() ?? []
+        capture = nil
+        session?.end()
+        session = nil
+        recording.trigger = trigger == "manual" && recording.incompleteMotion ? "motion_gap" : trigger
         active = nil
         startedAt = nil
         count = nil
@@ -152,7 +219,7 @@ final class MotionRecorder: ObservableObject {
             }.value
             try finish(recording)
             RecordingSync.shared.sendPending()
-            message = "Saved \(recording.samples.count) samples on this watch."
+            message = recording.incompleteMotion ? "Saved partial motion. Repeat the set for complete data." : "Saved \(recording.samples.count) samples on this watch."
         } catch {
             message = "Could not finish saving. Try again. \(error.localizedDescription)"
         }
@@ -169,5 +236,49 @@ final class MotionRecorder: ObservableObject {
             try FileManager.default.removeItem(at: draftURL)
         }
         pending = nil
+    }
+}
+
+private final class SampleBuffer: @unchecked Sendable {
+    private let lock = NSLock()
+    private var samples: [Sample] = []
+
+    func append(_ sample: Sample) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        samples.append(sample)
+        return samples.count
+    }
+
+    func snapshot() -> [Sample] {
+        lock.lock()
+        defer { lock.unlock() }
+        return samples
+    }
+}
+
+extension MotionRecorder: HKWorkoutSessionDelegate {
+    nonisolated func workoutSession(_ workoutSession: HKWorkoutSession,
+                                    didChangeTo toState: HKWorkoutSessionState,
+                                    from fromState: HKWorkoutSessionState, date: Date) {
+        Task { @MainActor in
+            guard self.session === workoutSession else { return }
+            switch toState {
+            case .running: self.beginMotion()
+            case .ended, .stopped, .paused:
+                self.cancelStart("Workout interrupted.")
+                self.stop(trigger: "workout_interrupted")
+            default: break
+            }
+        }
+    }
+
+    nonisolated func workoutSession(_ workoutSession: HKWorkoutSession, didFailWithError error: Error) {
+        Task { @MainActor in
+            guard self.session === workoutSession else { return }
+            self.cancelStart(error.localizedDescription)
+            self.stop(trigger: "workout_error")
+            self.message = error.localizedDescription
+        }
     }
 }

@@ -14,7 +14,10 @@ struct ReviewView: View {
                 if let load = set.load, let number = set.number {
                     Text("Set \(number) · \(load.display)").foregroundStyle(.secondary)
                 }
-                if set.trigger != "manual" {
+                if set.incompleteMotion {
+                    Text("Missing motion samples. Repeat this set for complete data.")
+                        .font(.caption).foregroundStyle(.orange)
+                } else if set.trigger != "manual" {
                     Text("Recording interrupted").font(.caption)
                 }
                 if set.load != nil {

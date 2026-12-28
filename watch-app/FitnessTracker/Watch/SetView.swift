@@ -25,7 +25,12 @@ struct SetView: View {
 
     var body: some View {
         Group {
-            if let set = recorder.pending {
+            if recorder.preparing {
+                VStack {
+                    ProgressView("Starting workout…")
+                    Button("Cancel") { recorder.cancelStart() }
+                }
+            } else if let set = recorder.pending {
                 ReviewView(recorder: recorder, set: set)
             } else if let start = recorder.startedAt {
                 progress(since: start)
@@ -54,7 +59,7 @@ struct SetView: View {
             .recorderPage()
         }
         .onChange(of: phase) { _, phase in
-            if phase == .background { recorder.stop(trigger: "background") }
+            if phase == .background && recorder.preparing { recorder.cancelStart() }
             if phase == .active { RecordingSync.shared.sendPending() }
         }
         .alert("Recorder", isPresented: Binding(get: { recorder.message != nil }, set: { _ in recorder.message = nil })) {
@@ -176,7 +181,7 @@ struct SetView: View {
                     .monospacedDigit()
                     .lineLimit(1)
                     .minimumScaleFactor(0.65)
-                Text(recorder.count.map { "\($0) samples" } ?? "Timer only")
+                Text((recorder.count ?? 0) == 0 ? "Waiting for motion…" : "\(recorder.count ?? 0) samples")
                     .font(.caption)
                     .monospacedDigit()
                     .foregroundStyle(.secondary)

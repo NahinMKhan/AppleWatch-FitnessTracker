@@ -118,3 +118,17 @@ struct Recording: Codable {
         return output
     }
 }
+
+// Compare both clocks: system uptime can pause during sleep even when Date advances.
+extension Recording {
+    var incompleteMotion: Bool {
+        guard let end, let first = samples.first, let last = samples.last else { return true }
+        let duration = end.timeIntervalSince(start)
+        guard duration > 0, first.uptime - startUptime <= 0.5,
+              abs(duration - (last.uptime - startUptime)) <= 0.5,
+              Double(samples.count) >= duration * 40 else { return true }
+        return zip(samples, samples.dropFirst()).contains { a, b in
+            b.uptime <= a.uptime || b.uptime - a.uptime > 0.25
+        }
+    }
+}

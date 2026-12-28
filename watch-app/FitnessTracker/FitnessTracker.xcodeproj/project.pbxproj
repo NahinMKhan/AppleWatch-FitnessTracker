@@ -306,6 +306,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = FitnessTracker;
 				SDKROOT = watchos;
 				CODE_SIGN_ENTITLEMENTS = Watch/Watch.entitlements;
+				INFOPLIST_FILE = Watch/Background.plist;
 				INFOPLIST_KEY_NSHealthShareUsageDescription = "Include heart rate readings from your set in the training CSV sent to your paired iPhone.";
 				WATCHOS_DEPLOYMENT_TARGET = 10.0;
 				TARGETED_DEVICE_FAMILY = 4;
@@ -326,6 +327,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = FitnessTracker;
 				SDKROOT = watchos;
 				CODE_SIGN_ENTITLEMENTS = Watch/Watch.entitlements;
+				INFOPLIST_FILE = Watch/Background.plist;
 				INFOPLIST_KEY_NSHealthShareUsageDescription = "Include heart rate readings from your set in the training CSV sent to your paired iPhone.";
 				WATCHOS_DEPLOYMENT_TARGET = 10.0;
 				TARGETED_DEVICE_FAMILY = 4;
