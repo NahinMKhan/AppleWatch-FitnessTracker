@@ -91,3 +91,36 @@ for sign in [-1.0, 1.0] {
     precondition(!RecoFitModel.overheadExtension(elbowMotion(axis: 5, direction: sign, period: 270)[...]))
 }
 print("Overhead extension checks passed")
+
+let network = model.expanded!
+precondition(Set(network.labels) == Set(model.labels + RepCounters.additional))
+var library = ExerciseLibrary()
+library.names = ["My lift"]
+let movement = (0..<750).map { index -> Sample in
+    var v = idle
+    let phase = Double(index) * .pi / 50
+    v[2] = 0.25 * sin(phase)
+    v[3] = 2 + 2 * sin(phase)
+    return Sample(uptime: Double(index) / 50, values: v)
+}
+precondition(!library.teach("My lift", samples: still, model: model))
+let feature = network.normalize(model.features(movement.prefix(300)))
+precondition(library.teach("My lift", samples: movement, model: model))
+precondition(library.match(feature) == nil)
+precondition(library.teach("My lift", samples: movement, model: model))
+library.calibrate("My lift", samples: movement, reps: 7)
+let saved = try JSONDecoder().decode(ExerciseLibrary.self, from: JSONEncoder().encode(library))
+var personalized = AutoDetector(model: model, library: saved)
+var stream = [Sample]()
+var all = RepCounters()
+all.personal = saved.profiles
+for sample in movement {
+    stream.append(sample)
+    personalized.update(stream)
+    all.add(sample)
+}
+precondition(personalized.suggestion == "My lift")
+precondition(saved.match(feature.map { $0 + 3 }) == nil)
+precondition((6...8).contains(all["My lift"]!))
+for name in RepCounters.additional { precondition(all[name]! > 0 || name == "Burpees") }
+print("Personalization and counter checks passed")

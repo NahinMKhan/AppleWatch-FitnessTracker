@@ -4,6 +4,7 @@ import Foundation
 struct RecoFitModel: Decodable {
     let labels: [String]
     let threshold: Double
+    let expanded: MotionNetwork?
     let trees: [[[Double]]]
 
     static let bundled: RecoFitModel? = {
@@ -120,13 +121,20 @@ struct RecoFitModel: Decodable {
         return bends >= 2 && returns >= 2 && rotation.z > 0.55 * rotation.sum()
     }
 
-    func classify(_ samples: ArraySlice<Sample>) -> String? {
+    func classify(_ samples: ArraySlice<Sample>, library: ExerciseLibrary = ExerciseLibrary()) -> String? {
         guard samples.count == 300, let first = samples.first, let last = samples.last,
               (5.6...6.4).contains(last.uptime - first.uptime),
               !zip(samples, samples.dropFirst()).contains(where: { $1.uptime - $0.uptime > 0.25 })
         else { return nil }
         let x = features(samples)
-        guard x[5] > 0.15, x.allSatisfy({ $0.isFinite }) else { return nil }
+        guard x.allSatisfy({ $0.isFinite }), x[5] > 0.04 || x[1] > 0.025 else { return nil }
+        let input = expanded?.normalize(x) ?? []
+        if let learned = library.match(input) { return learned }
+        let candidate = expanded?.predict(input)
+        if x[5] <= 0.15 { return candidate }
+        if Self.overheadExtension(samples) { return "Overhead Tricep Extensions" }
+        if Self.verticalPress(samples) { return "Shoulder Press" }
+        if let candidate, !labels.contains(candidate) { return candidate }
         var votes = Array(repeating: 0.0, count: labels.count)
         for tree in trees {
             var node = tree[0]
@@ -138,29 +146,131 @@ struct RecoFitModel: Decodable {
         }
         guard let best = votes.indices.max(by: { votes[$0] < votes[$1] }) else { return nil }
         let confident = labels[best] != "Other" && votes[best] >= threshold * Double(trees.count)
-        if (!confident || labels[best] == "Bicep Curl") && Self.overheadExtension(samples) {
-            return "Overhead Tricep Extensions"
-        }
-        if confident {
-            return labels[best]
-        }
-        return Self.verticalPress(samples) ? "Shoulder Press" : nil
+        return confident ? labels[best] : candidate
     }
 }
 
 struct AutoDetector {
     static let mode = "Auto Detect"
     let model: RecoFitModel
+    private var matches = 0
     private var previous: String?
     private(set) var suggestion: String?
 
-    init(model: RecoFitModel) { self.model = model }
+    let library: ExerciseLibrary
+
+    init(model: RecoFitModel, library: ExerciseLibrary = ExerciseLibrary()) {
+        self.model = model
+        self.library = library
+    }
 
     mutating func update(_ samples: [Sample]) {
         guard samples.count >= 300, samples.count.isMultiple(of: 50) else { return }
-        let prediction = model.classify(samples.suffix(300))
+        let prediction = model.classify(samples.suffix(300), library: library)
         // One exercise per set. Ignore isolated guesses and trailing rest.
-        if let prediction, previous == prediction { suggestion = prediction }
+        matches = previous == prediction ? matches + 1 : 1
+        if let prediction, matches >= (RepCounters.additional.contains(prediction) ? 4 : 2) {
+            suggestion = prediction
+        }
         previous = prediction
+    }
+}
+
+struct MotionNetwork: Decodable {
+    struct Layer: Decodable {
+        let weights: [[Double]]
+        let bias: [Double]
+    }
+    let mean, scale: [Double]
+    let labels: [String]
+    let layers: [Layer]
+
+    func normalize(_ x: [Double]) -> [Double] {
+        x.indices.map { (log1p(x[$0]) - mean[$0]) / scale[$0] }
+    }
+
+    func predict(_ input: [Double]) -> String? {
+        var values = input
+        for (i, layer) in layers.enumerated() {
+            values = layer.weights.enumerated().map { j, row in
+                var sum = layer.bias[j]
+                for k in row.indices { sum += row[k] * values[k] }
+                return i == layers.count - 1 ? sum : max(0, sum)
+            }
+        }
+        guard let best = values.indices.max(by: { values[$0] < values[$1] }),
+              labels[best] != "Other" else { return nil }
+        let confidence = 1 / values.reduce(0.0) { $0 + exp($1 - values[best]) }
+        return confidence >= 0.60 ? labels[best] : nil
+    }
+}
+
+// Keep only recent, explicitly confirmed set summaries in the participant profile.
+struct ExerciseLibrary: Codable {
+    var names: [String] = []
+    var examples: [String: [[Double]]] = [:]
+
+    var errors: [String: [[String: Int]]] = [:]
+
+    var profiles: [String: String] {
+        var result = [String: String]()
+        for name in Set(names + Array(examples.keys)) {
+            if let history = errors[name], !history.isEmpty {
+                func cost(_ profile: String) -> Int {
+                    history.reduce(0) { $0 + ($1[profile] ?? 100) }
+                }
+                result[name] = RepCounters.additional.min { cost($0) < cost($1) }
+            } else if names.contains(name) {
+                result[name] = "Dumbbell Rows"
+            }
+        }
+        return result
+    }
+
+    mutating func calibrate(_ name: String, samples: [Sample], reps: Int) {
+        guard reps > 0, RepCounters()[name] == nil else { return }
+        var counters = RepCounters()
+        for sample in samples { counters.add(sample) }
+        let error = Dictionary(uniqueKeysWithValues: RepCounters.additional.map {
+            ($0, abs((counters[$0] ?? 0) - reps))
+        })
+        errors[name] = Array(((errors[name] ?? []) + [error]).suffix(6))
+    }
+
+    mutating func teach(_ name: String, samples: [Sample], model: RecoFitModel) -> Bool {
+        guard let network = model.expanded, samples.count >= 350 else { return false }
+        var vectors = [[Double]]()
+        let step = max(100, samples.count / 16)
+        for end in stride(from: 300, through: samples.count, by: step) {
+            let x = model.features(samples[(end-300)..<end])
+            if x.allSatisfy({ $0.isFinite }), x[5] > 0.04 || x[1] > 0.025 {
+                vectors.append(network.normalize(x))
+            }
+        }
+        guard let first = vectors.first else { return false }
+        let center = first.indices.map { i in vectors.reduce(0) { $0 + $1[i] } / Double(vectors.count) }
+        examples[name] = Array(((examples[name] ?? []) + [center]).suffix(6))
+        return true
+    }
+
+    func match(_ x: [Double]) -> String? {
+        guard !x.isEmpty else { return nil }
+        var best = Double.infinity, second = Double.infinity
+        var label: String?
+        for (name, sets) in examples where sets.count >= 2 {
+            let distances = sets.filter { $0.count == x.count }.map { vector -> Double in
+                var sum = 0.0
+                for i in x.indices { let d = x[i] - vector[i]; sum += d*d }
+                return sqrt(sum / Double(x.count))
+            }.sorted()
+            guard distances.count >= 2 else { continue }
+            let score = (distances[0] + distances[1]) / 2
+            if score < best {
+                second = best
+                best = score
+                label = name
+            } else { second = min(second, score) }
+        }
+        return best < 0.48 && second - best > 0.10 ? label : nil
     }
 }

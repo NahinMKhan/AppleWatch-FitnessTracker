@@ -266,6 +266,24 @@ struct PressCounter {
 
 /// Keep all four estimates for Auto Detect so a correction needs no replay.
 struct RepCounters {
+    private static let profiles: [String: MotionPeak] = [
+        "Squats": MotionPeak(false, 0.2, 1.6),
+        "Burpees": MotionPeak(false, 1.2, 2),
+        "Chest Press": MotionPeak(false, 0.1, 1.6),
+        "Lunges": MotionPeak(false, 0.2, 2),
+        "Dips": MotionPeak(true, 0.35, 1.3),
+        "Dumbbell Rows": MotionPeak(true, 0.1, 1.6),
+        "Jumping Jacks": MotionPeak(true, 1.2, 0.8),
+        "Kettlebell Swings": MotionPeak(true, 1.2, 1.6),
+        "Push Ups": MotionPeak(true, 0.55, 1),
+        "Russian Twists": MotionPeak(true, 1.8, 0.38),
+        "Sit Ups": MotionPeak(true, 0.8, 1.6)
+    ]
+    static let additional: [String] = profiles.keys.sorted()
+    private var peaks = additional.compactMap { profiles[$0] }
+    private var smooth: SIMD2<Double>?
+    var personal: [String: String] = [:]
+
     private var curls = CurlCounter()
     private var raises = CurlCounter(excursion: 0.24, returnLevel: 0.76)
     private var extensions = CurlCounter(excursion: 0.28, returnLevel: 0.79, returnHold: 0.16)
@@ -277,13 +295,17 @@ struct RepCounters {
         case "Lateral Raise": return raises.reps
         case "Overhead Tricep Extensions": return extensions.reps
         case "Shoulder Press": return presses.reps
-        default: return nil
+        default:
+            guard let name = exercise, let i = Self.additional.firstIndex(of: personal[name] ?? name) else { return nil }
+            return peaks[i].count
         }
     }
 
     var estimates: [String: Int] {
-        ["Bicep Curl": curls.reps, "Lateral Raise": raises.reps,
+        var counts = ["Bicep Curl": curls.reps, "Lateral Raise": raises.reps,
          "Overhead Tricep Extensions": extensions.reps, "Shoulder Press": presses.reps]
+        for name in Self.additional + Array(personal.keys) { counts[name] = self[name] }
+        return counts
     }
 
     mutating func add(_ sample: Sample) {
@@ -292,6 +314,16 @@ struct RepCounters {
         raises.add(time: sample.uptime, gravityX: x)
         extensions.add(time: sample.uptime, gravityX: x)
         presses.add(sample)
+        let v = sample.values
+        let a = SIMD3(v[0]+v[6], v[1]+v[7], v[2]+v[8])
+        let w = SIMD3(v[3], v[4], v[5])
+        let signal = SIMD2(sqrt((a*a).sum()), sqrt((w*w).sum()))
+        let filtered = (smooth ?? signal) * 0.8 + signal * 0.2
+        smooth = filtered
+        for i in peaks.indices {
+            let value = peaks[i].rotation ? filtered.y : filtered.x
+            peaks[i].add(value, time: sample.uptime)
+        }
     }
 }
 
@@ -299,5 +331,42 @@ enum RepFeedback {
     static func shouldTap(previous: Int?, current: Int?, sameExercise: Bool, heartRate: Bool) -> Bool {
         guard sameExercise, !heartRate, let previous, let current else { return false }
         return current > previous
+    }
+}
+
+// Hysteresis on smoothed total acceleration or angular speed. Require a
+// reversal before re-arming, even when the minimum cycle time has elapsed.
+private struct MotionPeak {
+    let rotation: Bool
+    let excursion, interval: Double
+    var high = 0.0, low = 0.0
+    var rising = true
+    var last = -Double.infinity
+    var count = 0
+
+    init(_ rotation: Bool, _ excursion: Double, _ interval: Double) {
+        self.rotation = rotation
+        self.excursion = excursion
+        self.interval = interval
+    }
+
+    mutating func add(_ value: Double, time: Double) {
+        if rising {
+            high = max(high, value)
+            if high - value >= excursion {
+                if time - last >= interval - 0.0001 {
+                    count += 1
+                    last = time
+                }
+                rising = false
+                low = value
+            }
+        } else {
+            low = min(low, value)
+            if value - low >= excursion {
+                rising = true
+                high = value
+            }
+        }
     }
 }

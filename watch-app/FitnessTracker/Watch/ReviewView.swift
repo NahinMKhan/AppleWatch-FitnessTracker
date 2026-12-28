@@ -3,6 +3,7 @@ import SwiftUI
 struct ReviewView: View {
     @ObservedObject var recorder: MotionRecorder
     let set: Recording
+    @State private var teach = false
     @State private var discarding = false
     @State private var editingExercise = false
     @State private var editingLoad = false
@@ -66,11 +67,18 @@ struct ReviewView: View {
                     }.buttonStyle(.plain)
                 }
 
+                if set.number != nil && !set.incompleteMotion && set.trigger == "manual" {
+                    Toggle("Teach watch", isOn: $teach)
+                    if teach {
+                        Text("Check name and reps. Teach two sets to recognize your movement.")
+                            .font(.caption)
+                    }
+                }
                 if recorder.saving {
                     ProgressView()
                 } else if set.readyToSave {
                     ActionButton(title: "Save", icon: "checkmark") {
-                        Task { await recorder.save() }
+                        Task { await recorder.save(teach: teach) }
                     }
                 } else {
                     Text(set.isAuto ? "Choose an exercise to save." : "Choose reps, reps left and a reason to save.")
@@ -88,7 +96,7 @@ struct ReviewView: View {
             .disabled(recorder.saving)
         }
         .sheet(isPresented: $editingExercise) {
-            CrownChoice(title: "Exercise", options: SetView.exercises, current: set.exercise) {
+            CrownChoice(title: "Exercise", options: SetView.exercises + recorder.library.names, current: set.exercise) {
                 recorder.relabel($0)
                 editingExercise = false
             }

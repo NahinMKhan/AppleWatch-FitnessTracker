@@ -7,12 +7,12 @@ offline from Apple Watch motion. The demo should take under three minutes.
 
 The watch records motion and set labels for reps-in-reserve (RIR) training.
 The paired iPhone receives CSVs and exports them through the share sheet.
-All four Auto Detect lifts show live rep estimates in either mode. Other rep counts and RIR are entered manually. Similar wrist movements can be hard to distinguish,
+All 15 Auto Detect exercises show live rep estimates in either mode. Other rep counts and RIR are entered manually. Similar wrist movements can be hard to distinguish,
 especially during leg exercises when the wrist stays still.
 
 ## Folder guide
 
-- `watch-app/` holds the Xcode project, iPhone app, watch app and bundled RecoFit model.
+- `watch-app/` holds the Xcode project, iPhone app, watch app and bundled RecoFit and MM-Fit model.
 - `ml/src/` holds Python training and export scripts.
 - `ml/notebooks/` holds exploratory notebooks.
 - `data/raw/` stores original recordings locally.
@@ -40,12 +40,17 @@ Pressing the Crown leaves the app. It does not confirm a selection.
 ## Auto Detect (beta)
 
 Start a set without choosing a lift. Perform one exercise per set and tap
-**End set** when finished. After about seven seconds the watch can suggest
-Bicep Curl, Lateral Raise, Shoulder Press or Overhead Tricep Extensions.
-Two consecutive six-second windows must agree. The last stable suggestion
+**End set** when finished. Allow about 7 seconds for the original four movements
+and 9 seconds for the other eleven, sometimes longer if the signal is ambiguous.
+
+- Original four: Bicep Curl, Lateral Raise, Shoulder Press, Overhead Tricep Extensions.
+- New: Squats, Lunges, Push Ups, Dumbbell Rows, Sit Ups, Jumping Jacks, Chest Press
+  (rack), Dips, Kettlebell Swings, Burpees and Russian Twists.
+
+The last stable suggestion
 stays visible during rest. If there's no match, choose the exercise at review.
 Tap a suggested exercise to correct it. Weight and reps are optional in this mode.
-The watch counts all four movements from the start and enables taps after
+The watch counts all 15 movements from the start and enables taps after
 recognition without replaying earlier taps. Changing the label at review
 loads that exercise's estimate for complete sets. Confirm or edit the count.
 For taps from the first rep, select the exercise in Data Collection.
@@ -57,6 +62,23 @@ collection, turn the Crown back to **Auto Detect** at the top.
 The watch remembers the selected mode. Both modes work offline.
 
 [Training, validation and limitations](ml/README.md)
+
+## Teach the watch
+
+Open **… → My exercises** to add a new name. Select it in Data Collection,
+record a set, check the reps, switch on **Teach watch** and save. Repeat with
+a second set. Use consistent technique and at least 10 seconds of movement.
+You can also teach existing exercises after correcting the label in Auto Detect.
+Use **Teach watch** on each example you want to contribute. Saving alone never
+trains on an unchecked guess.
+
+The watch compares incoming motion with the closest two examples per label.
+It keeps up to six recent summaries per exercise per participant, locally.
+For custom exercises, confirmed counts help select a live counter from the eleven
+new profiles. The first estimate uses the row counter. Similar movements can
+still be confused and counting requires repeated wrist motion. **Forget examples**
+resets that participant's learning, preserving names and workouts. Saved workout
+CSVs including custom names and raw motion still transfer to the paired phone.
 
 ## Data Collection
 

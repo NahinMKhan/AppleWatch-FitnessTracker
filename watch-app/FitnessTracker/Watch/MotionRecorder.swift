@@ -27,12 +27,44 @@ final class MotionRecorder: NSObject, ObservableObject {
     private var unreadableDraft = false
     private let defaults = UserDefaults.standard
 
+    @Published private(set) var library = ExerciseLibrary()
+    private var profileKey: String { "library.v1.\(workout.participant)" }
+
+    private func loadLibrary() {
+        library = defaults.data(forKey: profileKey).flatMap {
+            try? JSONDecoder().decode(ExerciseLibrary.self, from: $0)
+        } ?? ExerciseLibrary()
+    }
+
+    private func storeLibrary() {
+        defaults.set(try? JSONEncoder().encode(library), forKey: profileKey)
+    }
+
+    func forgetExamples() {
+        library.examples.removeAll()
+        library.errors.removeAll()
+        storeLibrary()
+    }
+
+    func addExercise(_ raw: String) -> Bool {
+        let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let reserved = SetView.exercises + library.names + [AutoDetector.mode, "Walking", "Rest", "Other"]
+        guard (1...36).contains(name.count), name.first?.isLetter == true,
+              name.allSatisfy({ $0.isLetter || $0.isNumber || $0 == " " || $0 == "-" }),
+              !reserved.contains(where: { $0.localizedCaseInsensitiveCompare(name) == .orderedSame })
+        else { return false }
+        library.names.append(name)
+        storeLibrary()
+        return true
+    }
+
     override init() {
         let decoder = JSONDecoder()
         let current = defaults.data(forKey: "workout").flatMap { try? decoder.decode(Workout.self, from: $0) } ?? Workout()
         workout = current
         participants = defaults.data(forKey: "participants").flatMap { try? decoder.decode([UUID].self, from: $0) } ?? [current.participant]
         super.init()
+        loadLibrary()
         persistWorkout()
         if FileManager.default.fileExists(atPath: draftURL.path) {
             do {
@@ -68,6 +100,7 @@ final class MotionRecorder: NSObject, ObservableObject {
     func newWorkout(for participant: UUID) {
         if !participants.contains(participant) { participants.append(participant) }
         workout = Workout(participant: participant)
+        loadLibrary()
         persistWorkout()
     }
 
@@ -152,8 +185,8 @@ final class MotionRecorder: NSObject, ObservableObject {
         active = recording
         startedAt = recording.start
         count = 0
-        let buffer = SampleBuffer(exercise: recording.exercise)
-        liveReps = RepCounters()[recording.exercise]
+        let buffer = SampleBuffer(exercise: recording.exercise, library: library)
+        liveReps = buffer.snapshot().estimates[recording.exercise]
         capture = buffer
         let id = recording.id
         let origin = recording.startUptime
@@ -253,7 +286,7 @@ final class MotionRecorder: NSObject, ObservableObject {
         }
     }
 
-    func save() async {
+    func save(teach: Bool = false) async {
         guard !saving, let recording = pending, recording.readyToSave else { return }
         saving = true
         defer { saving = false }
@@ -266,6 +299,20 @@ final class MotionRecorder: NSObject, ObservableObject {
             }.value
             try finish(recording)
             RecordingSync.shared.sendPending()
+            if teach, !recording.incompleteMotion, recording.trigger == "manual" {
+                guard let model = RecoFitModel.bundled,
+                      library.teach(recording.exercise, samples: recording.samples, model: model) else {
+                    message = "Saved. For learning, record at least 7 seconds of movement."
+                    return
+                }
+                if let reps = recording.review.reps {
+                    library.calibrate(recording.exercise, samples: recording.samples, reps: reps)
+                }
+                storeLibrary()
+                message = library.examples[recording.exercise]?.count == 1
+                    ? "Saved. Teach one more set for personal detection." : "Saved and updated personal detection."
+                return
+            }
             message = recording.incompleteMotion ? "Saved partial motion. Repeat the set for complete data." : "Saved \(recording.samples.count) samples on this watch."
         } catch {
             message = "Could not finish saving. Try again. \(error.localizedDescription)"
@@ -294,10 +341,11 @@ private final class SampleBuffer: @unchecked Sendable {
     private var counters = RepCounters()
     private var detector: AutoDetector?
 
-    init(exercise: String) {
+    init(exercise: String, library: ExerciseLibrary) {
+        counters.personal = library.profiles
         self.exercise = exercise
         if exercise == AutoDetector.mode, let model = RecoFitModel.bundled {
-            detector = AutoDetector(model: model)
+            detector = AutoDetector(model: model, library: library)
         }
     }
 

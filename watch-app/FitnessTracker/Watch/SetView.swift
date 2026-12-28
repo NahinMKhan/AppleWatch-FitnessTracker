@@ -7,7 +7,7 @@ struct SetView: View {
         "Lat Pulldowns", "Lat Rows", "Chest Press", "Bench Press",
         "Chest Flies", "Incline Chest Press", "Ab Crunches",
         "Rear Delt Flies", "Pull Ups", "Squats"
-    ]
+    ] + RepCounters.additional.filter { !["Squats", "Chest Press"].contains($0) }
     private static let otherActivities = ["Rest", "Walking"]
 
     private enum Sheet: String, Identifiable {
@@ -16,7 +16,7 @@ struct SetView: View {
     }
 
     @AppStorage("autoDetect") private var automatic = true
-    private static let activities = [AutoDetector.mode] + exercises + otherActivities
+    private var activities: [String] { [AutoDetector.mode] + Self.exercises + recorder.library.names + Self.otherActivities }
     @AppStorage("collectionExercise") private var selection = "Bicep Curl"
     @FocusState private var crownFocused: Bool
     @State private var sheet: Sheet?
@@ -24,7 +24,7 @@ struct SetView: View {
     @Environment(\.scenePhase) private var phase
     @AppStorage("heartRate") private var heartRate = false
 
-    private var isLift: Bool { Self.exercises.contains(selection) }
+    private var isLift: Bool { Self.exercises.contains(selection) || recorder.library.names.contains(selection) }
 
     var body: some View {
         Group {
@@ -65,6 +65,9 @@ struct SetView: View {
             if phase == .background && recorder.preparing { recorder.cancelStart() }
             if phase == .active { RecordingSync.shared.sendPending() }
         }
+        .onChange(of: activities, initial: true) {
+            if !activities.contains(selection) { selection = "Bicep Curl"; automatic = true }
+        }
         .alert("Recorder", isPresented: Binding(get: { recorder.message != nil }, set: { _ in recorder.message = nil })) {
             Button("OK") {}
         } message: { Text(recorder.message ?? "") }
@@ -72,11 +75,11 @@ struct SetView: View {
 
     private var activityIndex: Binding<Int> {
         Binding {
-            automatic ? 0 : (Self.activities.firstIndex(of: selection) ?? 1)
+            automatic ? 0 : (activities.firstIndex(of: selection) ?? 1)
         } set: { index in
             guard sheet == nil, recorder.startedAt == nil, !recorder.preparing,
-                  recorder.pending == nil, Self.activities.indices.contains(index) else { return }
-            choose(Self.activities[index])
+                  recorder.pending == nil, activities.indices.contains(index) else { return }
+            choose(activities[index])
         }
     }
 
@@ -154,7 +157,7 @@ struct SetView: View {
         .padding(.horizontal, 8)
         .focusable()
         .focused($crownFocused)
-        .digitalCrownRotation(detent: activityIndex, from: 0, through: Self.activities.count - 1,
+        .digitalCrownRotation(detent: activityIndex, from: 0, through: activities.count - 1,
                               by: 1, sensitivity: .medium, isContinuous: false,
                               isHapticFeedbackEnabled: true)
         .onAppear { crownFocused = true }
@@ -165,7 +168,7 @@ struct SetView: View {
     }
 
     private var exerciseList: some View {
-        CrownChoice(title: "Exercise", options: Self.activities,
+        CrownChoice(title: "Exercise", options: activities,
                     current: automatic ? AutoDetector.mode : selection) { name in
             choose(name)
             sheet = nil
