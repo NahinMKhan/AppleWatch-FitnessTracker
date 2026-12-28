@@ -16,7 +16,9 @@ struct SetView: View {
     }
 
     @AppStorage("autoDetect") private var automatic = true
-    @State private var selection = exercises[0]
+    private static let activities = [AutoDetector.mode] + exercises + otherActivities
+    @AppStorage("collectionExercise") private var selection = "Bicep Curl"
+    @FocusState private var crownFocused: Bool
     @State private var sheet: Sheet?
     @StateObject private var recorder = MotionRecorder()
     @Environment(\.scenePhase) private var phase
@@ -35,25 +37,8 @@ struct SetView: View {
                 ReviewView(recorder: recorder, set: set)
             } else if let start = recorder.startedAt {
                 progress(since: start)
-            } else if automatic {
-                VStack(spacing: 8) {
-                    Label("Auto Detect", systemImage: "waveform")
-                        .font(.headline).foregroundStyle(.green)
-                    Text("One exercise per set")
-                        .font(.caption).foregroundStyle(.secondary)
-                    ActionButton(title: "Start set", icon: "play.fill") {
-                        recorder.start(exercise: AutoDetector.mode, load: nil, heartRate: heartRate)
-                    }
-                    HStack {
-                        Button("Data Collection") { automatic = false }
-                            .font(.caption).lineLimit(1).minimumScaleFactor(0.7)
-                        Button { sheet = .workout } label: { Image(systemName: "ellipsis") }
-                            .accessibilityLabel("Session settings")
-                    }
-                }
-                .padding(.horizontal, 6)
             } else {
-                setup
+                home
             }
         }
         .recorderPage()
@@ -85,66 +70,81 @@ struct SetView: View {
         } message: { Text(recorder.message ?? "") }
     }
 
-    private var setup: some View {
+    private var activityIndex: Binding<Int> {
+        Binding {
+            automatic ? 0 : (Self.activities.firstIndex(of: selection) ?? 1)
+        } set: { index in
+            guard sheet == nil, recorder.startedAt == nil, !recorder.preparing,
+                  recorder.pending == nil, Self.activities.indices.contains(index) else { return }
+            choose(Self.activities[index])
+        }
+    }
+
+    private func choose(_ name: String) {
+        automatic = name == AutoDetector.mode
+        if !automatic { selection = name }
+    }
+
+    // Keep a single focus target as the mode changes beneath the dial.
+    private var home: some View {
         let weight = recorder.load(for: selection)
         let needsWeight = isLift && weight == nil
-        return VStack(spacing: 8) {
-            Button {
-                sheet = .exercise
-            } label: {
-                HStack(spacing: 6) {
-                    Text(selection)
-                        .font(.system(.title3, design: .rounded, weight: .semibold))
+        return VStack(spacing: 6) {
+            Button { sheet = .exercise } label: {
+                VStack(spacing: 2) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "digitalcrown.horizontal.arrow.clockwise")
+                        Text(automatic ? "Turn for exercises" : "Data Collection")
+                    }
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    Text(automatic ? AutoDetector.mode : selection)
+                        .font(.system(.title3, design: .rounded, weight: .bold))
+                        .foregroundStyle(.green)
                         .lineLimit(2)
-                        .minimumScaleFactor(0.62)
-                        .multilineTextAlignment(.leading)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    Image(systemName: "chevron.up.chevron.down")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .minimumScaleFactor(0.65)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity)
+                        .contentTransition(.numericText())
                 }
-                .padding(.horizontal, 5)
-                .frame(maxHeight: 55)
+                .frame(height: 56)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Choose exercise")
-            .accessibilityValue(selection)
-
+            .accessibilityValue(automatic ? AutoDetector.mode : selection)
             HStack(spacing: 6) {
-                if isLift {
-                    Button { sheet = .weight } label: {
-                        Text(weight?.display ?? "Weight")
-                            .font(.subheadline.weight(.medium))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.72)
-                            .frame(maxWidth: .infinity, minHeight: 36)
-                            .background(RecorderStyle.surface, in: Capsule())
-                    }
-                    .accessibilityHint("Set weight in pounds")
+                if automatic {
+                    Button("Data Collection") { automatic = false }
+                        .font(.caption).lineLimit(1).minimumScaleFactor(0.7)
+                        .frame(maxWidth: .infinity, minHeight: 36)
+                        .background(RecorderStyle.surface, in: Capsule())
+                } else if isLift {
+                    Button(weight?.display ?? "Weight") { sheet = .weight }
+                        .font(.subheadline.weight(.medium))
+                        .lineLimit(1).minimumScaleFactor(0.72)
+                        .frame(maxWidth: .infinity, minHeight: 36)
+                        .background(RecorderStyle.surface, in: Capsule())
+                        .accessibilityHint("Set weight in pounds")
                 }
                 Button { sheet = .workout } label: {
                     HStack(spacing: 4) {
-                        if isLift {
-                            Text("Set \(recorder.workout.nextSet(for: selection))")
-                        } else {
-                            Text("Session")
+                        if !automatic {
+                            Text(isLift ? "Set \(recorder.workout.nextSet(for: selection))" : "Session")
                         }
                         Image(systemName: "ellipsis")
                     }
-                    .font(.caption)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                    .padding(.horizontal, 7)
-                    .frame(minHeight: 36)
+                    .font(.caption).lineLimit(1).minimumScaleFactor(0.7)
+                    .frame(minWidth: 40, maxWidth: automatic ? 44 : .infinity, minHeight: 36)
                     .background(RecorderStyle.surface, in: Capsule())
                 }
-                .accessibilityHint("Session and participant settings")
+                .accessibilityLabel("Session settings")
             }
             .buttonStyle(.plain)
-
             ActionButton(title: "Start set", icon: "play.fill") {
-                if needsWeight {
+                if automatic {
+                    recorder.start(exercise: AutoDetector.mode, load: nil, heartRate: heartRate)
+                } else if needsWeight {
                     sheet = .firstSet
                 } else {
                     recorder.start(exercise: selection, load: isLift ? weight : nil, heartRate: heartRate)
@@ -152,37 +152,23 @@ struct SetView: View {
             }
         }
         .padding(.horizontal, 8)
-    }
-
-    private var exerciseList: some View {
-        List {
-            Button { automatic = true; sheet = nil } label: {
-                Label("Auto Detect", systemImage: "waveform").foregroundStyle(.green)
-            }
-            Section("Exercise") { exerciseRows(Self.exercises) }
-            Section("Other activities") { exerciseRows(Self.otherActivities) }
+        .focusable()
+        .focused($crownFocused)
+        .digitalCrownRotation(detent: activityIndex, from: 0, through: Self.activities.count - 1,
+                              by: 1, sensitivity: .medium, isContinuous: false,
+                              isHapticFeedbackEnabled: true)
+        .onAppear { crownFocused = true }
+        .onChange(of: sheet) { _, page in crownFocused = page == nil }
+        .onChange(of: phase) { _, state in
+            if state == .active && sheet == nil { crownFocused = true }
         }
     }
 
-    private func exerciseRows(_ names: [String]) -> some View {
-        ForEach(names, id: \.self) { name in
-            Button {
-                selection = name
-                sheet = nil
-            } label: {
-                HStack {
-                    Text(name)
-                        .multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if selection == name {
-                        Spacer()
-                        Image(systemName: "checkmark")
-                    }
-                }
-                .foregroundStyle(.white)
-            }
-            .recorderRow()
-            .accessibilityAddTraits(selection == name ? .isSelected : [])
+    private var exerciseList: some View {
+        CrownChoice(title: "Exercise", options: Self.activities,
+                    current: automatic ? AutoDetector.mode : selection) { name in
+            choose(name)
+            sheet = nil
         }
     }
 
@@ -221,6 +207,38 @@ struct SetView: View {
             ActionButton(title: "End set", icon: "stop.fill") { recorder.stop() }
         }
         .padding(.horizontal, 8)
+    }
+}
+
+/// A sheet owns Crown focus until dismissed. Scrolling only updates a draft.
+struct CrownChoice: View {
+    let title: String
+    let options: [String]
+    let confirm: (String) -> Void
+    @State private var draft: String
+    @FocusState private var focused: Bool
+
+    init(title: String, options: [String], current: String?, confirm: @escaping (String) -> Void) {
+        self.title = title
+        self.options = options
+        self.confirm = confirm
+        _draft = State(initialValue: current.flatMap { options.contains($0) ? $0 : nil } ?? options[0])
+    }
+
+    var body: some View {
+        VStack(spacing: 4) {
+            Picker(title, selection: $draft) {
+                ForEach(options, id: \.self) { option in
+                    Text(option).lineLimit(2).minimumScaleFactor(0.65).tag(option)
+                }
+            }
+            .pickerStyle(.wheel)
+            .focused($focused)
+            .onAppear { focused = true }
+            ActionButton(title: "Done", icon: "checkmark") { confirm(draft) }
+        }
+        .padding(.horizontal, 6)
+        .recorderPage()
     }
 }
 

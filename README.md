@@ -28,6 +28,15 @@ then select the watch app scheme and run it on the paired Apple Watch.
 For a simulator check, select the FitnessTracker Watch App scheme and a
 watchOS 10 or newer simulator. The companion requires iOS 17 or newer.
 
+## Digital Crown
+
+Turn the Crown on the setup screen to select Auto Detect, a lift, Rest or
+Walking. The green title is the active choice. Tap **Start set** to record.
+Tap the title to browse in a wheel instead. In a wheel, rotate to a value
+and tap **Done** to apply it. Swipe back to cancel. The Crown scrolls the
+review and session screens and adjusts weight, reps, reps left and stop reason.
+Pressing the Crown leaves the app. It does not confirm a selection.
+
 ## Auto Detect (beta)
 
 Start a set without choosing a lift. Perform one exercise per set and tap
@@ -41,7 +50,7 @@ and enables rep taps after recognition, without replaying taps for earlier reps.
 Save confirms the label. Other movements may look similar, so check the guess.
 
 Tap **Data Collection** to return to the full labeling flow below. From
-collection, tap the exercise name and choose **Auto Detect** at the top.
+collection, turn the Crown back to **Auto Detect** at the top.
 The watch remembers the selected mode. Both modes work offline.
 
 [Training, validation and limitations](ml/README.md)
