@@ -265,6 +265,35 @@ struct PressCounter {
 }
 
 /// Keep all four estimates for Auto Detect so a correction needs no replay.
+// Count a full forearm tilt and return while the hand stays planted.
+// Magnitudes accommodate mirrored wrist orientations.
+private struct PushUpCounter {
+    private var ready = false
+    private var bentAt: Double?
+    private var last = -Double.infinity
+    private(set) var count = 0
+
+    mutating func add(_ sample: Sample) {
+        let x = abs(sample.values[6]), y = abs(sample.values[7])
+        let t = sample.uptime
+        if x < 0.75 || t - last > 0.25 {
+            ready = false
+            bentAt = nil
+        }
+        last = t
+        if x >= 0.95 && y <= 0.12 {
+            if let start = bentAt, (0.25...6).contains(t - start) {
+                count += 1
+            }
+            ready = true
+            bentAt = nil
+        } else if ready && y >= 0.23 {
+            bentAt = t
+            ready = false
+        }
+    }
+}
+
 struct RepCounters {
     private static let profiles: [String: MotionPeak] = [
         "Squats": MotionPeak(false, 0.2, 1.6),
@@ -284,6 +313,7 @@ struct RepCounters {
     private var smooth: SIMD2<Double>?
     var personal: [String: String] = [:]
 
+    private var pushUps = PushUpCounter()
     private var curls = CurlCounter()
     private var raises = CurlCounter(excursion: 0.24, returnLevel: 0.76)
     private var extensions = CurlCounter(excursion: 0.28, returnLevel: 0.79, returnHold: 0.16)
@@ -291,12 +321,15 @@ struct RepCounters {
 
     subscript(exercise: String?) -> Int? {
         switch exercise {
+        case "Push Ups": return pushUps.count
         case "Bicep Curl": return curls.reps
         case "Lateral Raise": return raises.reps
         case "Overhead Tricep Extensions": return extensions.reps
         case "Shoulder Press": return presses.reps
         default:
-            guard let name = exercise, let i = Self.additional.firstIndex(of: personal[name] ?? name) else { return nil }
+            guard let name = exercise else { return nil }
+            if let mapped = personal[name], Self.additional.contains(mapped) { return self[mapped] }
+            guard let i = Self.additional.firstIndex(of: name) else { return nil }
             return peaks[i].count
         }
     }
@@ -314,6 +347,7 @@ struct RepCounters {
         raises.add(time: sample.uptime, gravityX: x)
         extensions.add(time: sample.uptime, gravityX: x)
         presses.add(sample)
+        pushUps.add(sample)
         let v = sample.values
         let a = SIMD3(v[0]+v[6], v[1]+v[7], v[2]+v[8])
         let w = SIMD3(v[3], v[4], v[5])

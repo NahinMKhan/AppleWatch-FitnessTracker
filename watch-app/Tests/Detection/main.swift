@@ -122,5 +122,31 @@ for sample in movement {
 precondition(personalized.suggestion == "My lift")
 precondition(saved.match(feature.map { $0 + 3 }) == nil)
 precondition((6...8).contains(all["My lift"]!))
-for name in RepCounters.additional { precondition(all[name]! > 0 || name == "Burpees") }
+for name in RepCounters.additional { precondition(all[name]! > 0 || ["Burpees", "Push Ups"].contains(name)) }
 print("Personalization and counter checks passed")
+
+for sign in [1.0, -1.0] {
+    var counter = RepCounters()
+    var time = 0.0
+    func hold(_ x: Double, _ y: Double) {
+        var v = idle
+        v[6] = sign*x
+        v[7] = sign*y
+        v[8] = -sqrt(1 - x*x - y*y)
+        for _ in 0..<20 {
+            time += 0.02
+            counter.add(Sample(uptime: time, values: v))
+        }
+    }
+    hold(0.3, 0.5)
+    hold(0.90, 0.30)
+    hold(0.98, 0.03)
+    for _ in 0..<10 {
+        hold(0.91, 0.32)
+        hold(0.98, 0.03)
+    }
+    hold(0.90, 0.3)
+    hold(0.2, 0.6)
+    hold(0.98, 0.03)
+    precondition(counter.estimates["Push Ups"] == 10)
+}

@@ -43,11 +43,11 @@ accuracy across 6,846 windows, including Other. Workouts may share participants.
 The watch first checks personal matches, then applies watch-specific rules
 when rotation is sufficient. Confident new classes take precedence over the
 legacy forest. The network threshold is 0.60. New classes require four
-consecutive matching windows, others two. The eleven new counters detect
+consecutive matching windows, others two. The original eleven added counters detect
 reversals of smoothed acceleration or rotation magnitude with excursion and
 minimum interval selected for low mean absolute count error on training sets.
 
-Swift replay on 314 held-out labelled clips of the eleven additions with
+Before the push-up revision, Swift replay on 314 held-out labelled clips of the eleven additions with
 positive rep labels found 265 correct final suggestions, 234 counts within
 one rep given the true exercise, and 205 satisfying both. These are isolated
 clips, with total acceleration and no separate Apple gravity estimate.
@@ -108,3 +108,5 @@ tuned on a watch replay and depends on grip and forearm position. It is
 excluded from the validation table. Separate motion counters estimate reps.
 Pass an expected integer count after the expected exercise name in the replay
 command to check both recognition and counting.
+
+Push-ups now require a tilt and return with the forearm near vertical. This uses Apple gravity data and needs further testing with different hand placements.
