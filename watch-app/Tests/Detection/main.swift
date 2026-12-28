@@ -28,19 +28,30 @@ print("Idle, draft recovery, label correction and collection checks passed")
 // Replay an optional watch CSV without looking at its exercise or rep labels.
 if CommandLine.arguments.count > 2 {
     var detector = AutoDetector(model: model)
-    var curls = CurlCounter()
+    var counters = RepCounters()
+    var taps = 0
     var samples = [Sample]()
     for row in try String(contentsOfFile: CommandLine.arguments[2], encoding: .utf8).split(separator: "\n").dropFirst() {
         let columns = row.split(separator: ",", omittingEmptySubsequences: false)
         let sample = Sample(uptime: Double(columns[14])!, values: columns[16...28].map { Double($0)! })
         samples.append(sample)
-        curls.add(time: sample.uptime, gravityX: sample.values[6])
+        let previous = counters[detector.suggestion]
+        counters.add(sample)
         let before = detector.suggestion
         detector.update(samples)
+        if RepFeedback.shouldTap(previous: previous, current: counters[detector.suggestion],
+                                 sameExercise: before == detector.suggestion, heartRate: false) {
+            taps += 1
+        }
         if samples.count < 350 { precondition(detector.suggestion == nil) }
         if before != detector.suggestion { print(samples.count, detector.suggestion ?? "Unknown") }
     }
-    if detector.suggestion == "Bicep Curl" { print("Reps", curls.reps) }
+    if let count = counters[detector.suggestion] {
+        print("Reps", count, "live taps after recognition", taps)
+    }
+    if CommandLine.arguments.count > 4 {
+        precondition(counters[detector.suggestion] == Int(CommandLine.arguments[4]))
+    }
     if CommandLine.arguments.count > 3 { precondition(detector.suggestion == CommandLine.arguments[3]) }
 }
 

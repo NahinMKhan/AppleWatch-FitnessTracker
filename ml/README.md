@@ -72,4 +72,6 @@ When the forest abstains or suggests a curl, the watch checks for repeated
 upright-to-horizontal bends with rotation concentrated around the watch
 face normal. Two matching windows are still required. This heuristic was
 tuned on a watch replay and depends on grip and forearm position. It is
-excluded from the validation table and does not count extension reps.
+excluded from the validation table. Separate motion counters estimate reps.
+Pass an expected integer count after the expected exercise name in the replay
+command to check both recognition and counting.

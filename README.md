@@ -7,7 +7,7 @@ offline from Apple Watch motion. The demo should take under three minutes.
 
 The watch records motion and set labels for reps-in-reserve (RIR) training.
 The paired iPhone receives CSVs and exports them through the share sheet.
-Bicep Curl shows a live rep estimate. Other rep counts and RIR are entered manually. Similar wrist movements can be hard to distinguish,
+All four Auto Detect lifts show live rep estimates in either mode. Other rep counts and RIR are entered manually. Similar wrist movements can be hard to distinguish,
 especially during leg exercises when the wrist stays still.
 
 ## Folder guide
@@ -45,8 +45,11 @@ Bicep Curl, Lateral Raise, Shoulder Press or Overhead Tricep Extensions.
 Two consecutive six-second windows must agree. The last stable suggestion
 stays visible during rest. If there's no match, choose the exercise at review.
 Tap a suggested exercise to correct it. Weight and reps are optional in this mode.
-Only Bicep Curl counts reps automatically. It tracks motion from the start
-and enables rep taps after recognition, without replaying taps for earlier reps.
+The watch counts all four movements from the start and enables taps after
+recognition without replaying earlier taps. Changing the label at review
+loads that exercise's estimate for complete sets. Confirm or edit the count.
+For taps from the first rep, select the exercise in Data Collection.
+Heart rate recording disables taps in both modes.
 Save confirms the label. Other movements may look similar, so check the guess.
 
 Tap **Data Collection** to return to the full labeling flow below. From
@@ -72,7 +75,10 @@ The watch remembers the selected mode. Both modes work offline.
    first. Allow Motion and Workouts when prompted.
    Wait for motion to start. For **Bicep Curl**, lower your watch arm to your side first.
    Curl up past horizontal, then lower fully. The count advances on the return.
-   Each counted rep gives a light tap unless heart rate recording is enabled.
+   For lateral raises, start with your arm down and return it to your side.
+   For overhead tricep extensions, start extended, bend and extend again.
+   Shoulder presses use vertical acceleration with an upright forearm.
+   Slow presses and partial movements can be missed.
    Use **Edit reps** to correct the estimate before saving. Short movements,
    different arm angles and unrelated wrist movements can affect the count. The watch runs a
    HealthKit session until **End set**, including while your wrist is down.

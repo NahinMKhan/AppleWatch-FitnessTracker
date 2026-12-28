@@ -67,7 +67,12 @@ struct Recording: Codable {
     var number: Int?
     var autoDetected: Bool?
     var suggestedExercise: String?
-    var autoCurlCount: Int?
+    var autoCurlCount: Int? // Legacy drafts
+    var estimatedReps: [String: Int]?
+
+    func estimate(for label: String) -> Int? {
+        estimatedReps?[label] ?? (label == "Bicep Curl" ? autoCurlCount : nil)
+    }
     var isAuto: Bool { autoDetected == true }
     var readyToSave: Bool {
         if isAuto { return number != nil }
@@ -146,6 +151,14 @@ extension Recording {
 // Gravity along the forearm. Establish the sign from the initial arm-down pose
 // so a reversed watch orientation gives the same count.
 struct CurlCounter {
+    private let excursion: Double
+    private let returnLevel: Double
+
+    init(excursion: Double = -0.25, returnLevel: Double = 0.65) {
+        self.excursion = excursion
+        self.returnLevel = returnLevel
+    }
+
     private enum Phase { case waiting, down, lifting, raised }
     private var phase: Phase = .waiting
     private var sign = 1.0
@@ -179,18 +192,97 @@ struct CurlCounter {
                 phase = .lifting
             }
         case .lifting:
-            if angle >= 0.65 { phase = .down }
-            if angle <= -0.25 {
+            if angle >= returnLevel { phase = .down }
+            if angle <= excursion {
                 topTime = time
                 phase = .raised
             }
         case .raised:
-            if angle >= 0.65 {
+            if angle >= returnLevel {
                 if time - liftStart >= 0.45 && time - topTime >= 0.15 {
                     reps += 1
                 }
                 phase = .down
             }
         }
+    }
+}
+
+// The forearm stays upright during a press. Use alternating acceleration
+// along gravity, ignoring isolated spikes and the transition into position.
+struct PressCounter {
+    private var previous: Double?
+    private var uprightSince: Double?
+    private var filtered = 0.0
+    private var drive: Double?
+    private var lastRep: Double?
+    private(set) var reps = 0
+
+    mutating func add(_ sample: Sample) {
+        let v = sample.values
+        let time = sample.uptime
+        let dt = time - (previous ?? time)
+        previous = time
+        let vertical = -(v[0]*v[6] + v[1]*v[7] + v[2]*v[8])
+        guard dt > 0, dt <= 0.25, abs(v[6]) >= 0.62, vertical.isFinite else {
+            filtered = 0
+            drive = nil
+            uprightSince = nil
+            return
+        }
+        if uprightSince == nil { uprightSince = time }
+        filtered += (vertical - filtered) * dt / (0.075 + dt)
+        guard time - (uprightSince ?? time) >= 0.25 else { return }
+        if let start = drive {
+            if time - start > 2.6 {
+                drive = nil
+            } else if filtered < -0.13 {
+                drive = nil
+                if time - start >= 0.23 && time - (lastRep ?? -.infinity) >= 0.75 {
+                    reps += 1
+                    lastRep = time
+                }
+            }
+        } else if filtered > 0.13 {
+            drive = time
+        }
+    }
+}
+
+/// Keep all four estimates for Auto Detect so a correction needs no replay.
+struct RepCounters {
+    private var curls = CurlCounter()
+    private var raises = CurlCounter(excursion: 0.24, returnLevel: 0.76)
+    private var extensions = CurlCounter(excursion: 0.28, returnLevel: 0.79)
+    private var presses = PressCounter()
+
+    subscript(exercise: String?) -> Int? {
+        switch exercise {
+        case "Bicep Curl": return curls.reps
+        case "Lateral Raise": return raises.reps
+        case "Overhead Tricep Extensions": return extensions.reps
+        case "Shoulder Press": return presses.reps
+        default: return nil
+        }
+    }
+
+    var estimates: [String: Int] {
+        ["Bicep Curl": curls.reps, "Lateral Raise": raises.reps,
+         "Overhead Tricep Extensions": extensions.reps, "Shoulder Press": presses.reps]
+    }
+
+    mutating func add(_ sample: Sample) {
+        let x = sample.values[6]
+        curls.add(time: sample.uptime, gravityX: x)
+        raises.add(time: sample.uptime, gravityX: x)
+        extensions.add(time: sample.uptime, gravityX: x)
+        presses.add(sample)
+    }
+}
+
+enum RepFeedback {
+    static func shouldTap(previous: Int?, current: Int?, sameExercise: Bool, heartRate: Bool) -> Bool {
+        guard sameExercise, !heartRate, let previous, let current else { return false }
+        return current > previous
     }
 }

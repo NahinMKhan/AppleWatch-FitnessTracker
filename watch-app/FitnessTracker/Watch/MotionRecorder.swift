@@ -153,7 +153,7 @@ final class MotionRecorder: NSObject, ObservableObject {
         startedAt = recording.start
         count = 0
         let buffer = SampleBuffer(exercise: recording.exercise)
-        liveReps = recording.exercise == "Bicep Curl" ? 0 : nil
+        liveReps = RepCounters()[recording.exercise]
         capture = buffer
         let id = recording.id
         let origin = recording.startUptime
@@ -177,19 +177,14 @@ final class MotionRecorder: NSObject, ObservableObject {
                 Task { @MainActor in
                     guard let self, self.active?.id == id, n > (self.count ?? 0) else { return }
                     self.count = n
-                    if self.detectedExercise != prediction { self.detectedExercise = prediction }
-                    if self.liveReps == nil || reps == nil {
-                        if self.liveReps != reps { self.liveReps = reps }
-                        return
-                    }
-                    // Compare displayed counts so a queued sample refresh cannot double-tap.
-                    if let reps, let previous = self.liveReps, reps > previous {
-                        self.liveReps = reps
-                        // Haptics can interrupt optical heart rate measurements.
-                        if self.active?.includeHeartRate == false {
-                            WKInterfaceDevice.current().play(.click)
-                        }
-                    }
+                    // Never replay buffered taps when a suggestion appears or changes.
+                    let same = self.detectedExercise == prediction
+                    let tap = RepFeedback.shouldTap(previous: self.liveReps, current: reps,
+                                                    sameExercise: same,
+                                                    heartRate: self.active?.includeHeartRate != false)
+                    if !same { self.detectedExercise = prediction }
+                    if self.liveReps != reps { self.liveReps = reps }
+                    if tap { WKInterfaceDevice.current().play(.click) }
                 }
             }
         }
@@ -218,14 +213,14 @@ final class MotionRecorder: NSObject, ObservableObject {
         if recording.exercise == AutoDetector.mode {
             recording.autoDetected = true
             recording.suggestedExercise = snapshot?.prediction
-            if recording.trigger == "manual" { recording.autoCurlCount = snapshot?.reps }
+            if recording.trigger == "manual" { recording.estimatedReps = snapshot?.estimates }
             if let label = recording.suggestedExercise {
                 recording.exercise = label
                 recording.number = workout.nextSet(for: label)
-                if label == "Bicep Curl" { review.reps = recording.autoCurlCount }
+                review.reps = recording.estimate(for: label)
             }
         } else if recording.trigger == "manual" {
-            review.reps = snapshot?.reps
+            review.reps = snapshot?.estimates[recording.exercise]
         }
         pending = recording
         persistReview()
@@ -238,7 +233,7 @@ final class MotionRecorder: NSObject, ObservableObject {
         set.number = workout.nextSet(for: label)
         set.load = nil
         pending = set
-        review.reps = label == "Bicep Curl" ? set.autoCurlCount : nil
+        review.reps = set.estimate(for: label)
     }
 
     func setAutoLoad(_ load: Load) {
@@ -295,35 +290,34 @@ private final class SampleBuffer: @unchecked Sendable {
     private let lock = NSLock()
     private var samples: [Sample] = []
 
-    private var counter: CurlCounter?
-
+    private let exercise: String
+    private var counters = RepCounters()
     private var detector: AutoDetector?
 
     init(exercise: String) {
+        self.exercise = exercise
         if exercise == AutoDetector.mode, let model = RecoFitModel.bundled {
             detector = AutoDetector(model: model)
         }
-        // Track the initial curls while waiting for the classifier to identify the set.
-        counter = exercise == "Bicep Curl" || detector != nil ? CurlCounter() : nil
     }
 
     func append(_ sample: Sample) -> (Int, Int?, Bool, String?) {
         lock.lock()
         defer { lock.unlock() }
         samples.append(sample)
-        let before = counter?.reps
-        // The seventh motion value is gravity.x (after acceleration and rotation).
-        counter?.add(time: sample.uptime, gravityX: sample.values[6])
+        let previous = detector?.suggestion
+        let before = counters[previous ?? exercise]
+        if detector != nil || before != nil { counters.add(sample) }
         detector?.update(samples)
         let prediction = detector?.suggestion
-        let showCount = detector == nil || prediction == "Bicep Curl"
-        return (samples.count, showCount ? counter?.reps : nil, before != counter?.reps, prediction)
+        let reps = counters[prediction ?? exercise]
+        return (samples.count, reps, previous != prediction || before != reps, prediction)
     }
 
-    func snapshot() -> (samples: [Sample], reps: Int?, prediction: String?) {
+    func snapshot() -> (samples: [Sample], estimates: [String: Int], prediction: String?) {
         lock.lock()
         defer { lock.unlock() }
-        return (samples, counter?.reps, detector?.suggestion)
+        return (samples, counters.estimates, detector?.suggestion)
     }
 }
 
