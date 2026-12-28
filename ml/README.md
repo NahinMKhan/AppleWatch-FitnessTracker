@@ -65,3 +65,11 @@ primarily vertical acceleration and repeating up/down motion. The same
 two-window confirmation applies. This rule uses Apple's gravity estimate
 and is excluded from the RecoFit-only metrics above. Other rhythmic movements
 with an upright forearm may look similar. Confirm the exercise at review.
+
+## Elbow movement check
+
+When the forest abstains or suggests a curl, the watch checks for repeated
+upright-to-horizontal bends with rotation concentrated around the watch
+face normal. Two matching windows are still required. This heuristic was
+tuned on a watch replay and depends on grip and forearm position. It is
+excluded from the validation table and does not count extension reps.

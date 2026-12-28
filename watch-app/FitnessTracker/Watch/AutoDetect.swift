@@ -84,6 +84,42 @@ struct RecoFitModel: Decodable {
         }
     }
 
+    // The forest uses rotation-invariant features. For ambiguous elbow motion,
+    // check the watch axes for repeated bends from upright to near horizontal
+    // with rotation mainly around the normal to the watch face.
+    static func overheadExtension(_ samples: ArraySlice<Sample>) -> Bool {
+        guard samples.count == 300 else { return false }
+        var rotation = SIMD3<Double>.zero
+        var direction = 0.0
+        var bent = false
+        var bends = 0
+        var returns = 0
+        var lastTransition: Double?
+        for sample in samples {
+            let v = sample.values
+            let gyro = SIMD3(v[3], v[4], v[5])
+            rotation += gyro * gyro
+            let x = v[6]
+            if direction == 0 {
+                if abs(x) >= 0.85 { direction = x.sign == .minus ? -1 : 1 }
+                continue
+            }
+            // A full swing well past horizontal is more typical of a curl.
+            if direction * x < -0.45 { return false }
+            if let lastTransition, sample.uptime - lastTransition < 0.20 { continue }
+            if !bent && abs(x) <= 0.32 && abs(v[7]) >= 0.75 {
+                bent = true
+                bends += 1
+                lastTransition = sample.uptime
+            } else if bent && direction * x >= 0.83 {
+                bent = false
+                returns += 1
+                lastTransition = sample.uptime
+            }
+        }
+        return bends >= 2 && returns >= 2 && rotation.z > 0.55 * rotation.sum()
+    }
+
     func classify(_ samples: ArraySlice<Sample>) -> String? {
         guard samples.count == 300, let first = samples.first, let last = samples.last,
               (5.6...6.4).contains(last.uptime - first.uptime),
@@ -101,7 +137,11 @@ struct RecoFitModel: Decodable {
             for i in labels.indices { votes[i] += node[i+1] }
         }
         guard let best = votes.indices.max(by: { votes[$0] < votes[$1] }) else { return nil }
-        if labels[best] != "Other", votes[best] >= threshold * Double(trees.count) {
+        let confident = labels[best] != "Other" && votes[best] >= threshold * Double(trees.count)
+        if (!confident || labels[best] == "Bicep Curl") && Self.overheadExtension(samples) {
+            return "Overhead Tricep Extensions"
+        }
+        if confident {
             return labels[best]
         }
         return Self.verticalPress(samples) ? "Shoulder Press" : nil

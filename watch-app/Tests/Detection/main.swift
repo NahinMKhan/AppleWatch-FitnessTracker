@@ -60,3 +60,23 @@ precondition(!RecoFitModel.verticalPress(motion(axis: 1).suffix(300)))
 precondition(!RecoFitModel.verticalPress(motion(axis: 2, tilt: 0).suffix(300)))
 precondition(!RecoFitModel.verticalPress(motion(axis: 0, periodic: false).prefix(300)))
 print("Vertical press checks passed")
+
+// Similar angular speeds can describe very different movements. Exercise
+// the axis check independently of the forest and either Crown orientation.
+func elbowMotion(axis: Int, direction: Double, period: Double = 90) -> [Sample] {
+    (0..<300).map { i in
+        let phase = 2 * Double.pi * Double(i) / period
+        let angle = Double.pi / 4 * (1 - cos(phase))
+        var v = Array(repeating: 0.0, count: 13)
+        v[axis] = 2.7 * sin(phase)
+        v[6] = direction * cos(angle)
+        v[7] = -direction * sin(angle)
+        return Sample(uptime: Double(i)/50, values: v)
+    }
+}
+for sign in [-1.0, 1.0] {
+    precondition(RecoFitModel.overheadExtension(elbowMotion(axis: 5, direction: sign)[...]))
+    precondition(!RecoFitModel.overheadExtension(elbowMotion(axis: 4, direction: sign)[...]))
+    precondition(!RecoFitModel.overheadExtension(elbowMotion(axis: 5, direction: sign, period: 270)[...]))
+}
+print("Overhead extension checks passed")
