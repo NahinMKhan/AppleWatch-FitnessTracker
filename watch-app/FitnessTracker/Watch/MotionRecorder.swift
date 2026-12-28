@@ -2,6 +2,7 @@ import CoreMotion
 import Foundation
 import Combine
 import HealthKit
+import WatchKit
 
 @MainActor
 final class MotionRecorder: NSObject, ObservableObject {
@@ -171,7 +172,14 @@ final class MotionRecorder: NSObject, ObservableObject {
                 Task { @MainActor in
                     guard let self, self.active?.id == id, n > (self.count ?? 0) else { return }
                     self.count = n
-                    if self.liveReps != reps { self.liveReps = reps }
+                    // Compare displayed counts so a queued sample refresh cannot double-tap.
+                    if let reps, let previous = self.liveReps, reps > previous {
+                        self.liveReps = reps
+                        // Haptics can interrupt optical heart rate measurements.
+                        if self.active?.includeHeartRate == false {
+                            WKInterfaceDevice.current().play(.click)
+                        }
+                    }
                 }
             }
         }

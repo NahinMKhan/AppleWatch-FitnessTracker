@@ -45,6 +45,7 @@ watchOS 10 or newer simulator. The companion requires iOS 17 or newer.
    first. Allow Motion and Workouts when prompted.
    Wait for motion to start. For **Bicep Curl**, lower your watch arm to your side first.
    Curl up past horizontal, then lower fully. The count advances on the return.
+   Each counted rep gives a light tap unless heart rate recording is enabled.
    Use **Edit reps** to correct the estimate before saving. Short movements,
    different arm angles and unrelated wrist movements can affect the count. The watch runs a
    HealthKit session until **End set**, including while your wrist is down.
