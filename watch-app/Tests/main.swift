@@ -68,3 +68,11 @@ precondition(!RepFeedback.shouldTap(previous: 3, current: 5, sameExercise: false
 precondition(!RepFeedback.shouldTap(previous: 2, current: 2, sameExercise: true, heartRate: false))
 precondition(!RepFeedback.shouldTap(previous: 2, current: 3, sameExercise: true, heartRate: true))
 print("Additional counters and tap checks passed")
+
+// Briefly crossing upright while putting the arm down isn't a completed extension.
+let passingThrough = (-0.95, 0.0, 10)
+precondition(simulate([upright, horizontal, passingThrough, horizontal])[triceps] == 0)
+precondition(simulate([upright, horizontal, passingThrough, gap, upright])[triceps] == 0)
+precondition(simulate([upright, horizontal, upright, horizontal, passingThrough, horizontal])[triceps] == 1)
+precondition(simulate([upright, horizontal, upright, horizontal, upright])[triceps] == 2)
+print("Extension return checks passed")

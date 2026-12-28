@@ -154,12 +154,15 @@ struct CurlCounter {
     private let excursion: Double
     private let returnLevel: Double
 
-    init(excursion: Double = -0.25, returnLevel: Double = 0.65) {
+    private let returnHold: Double
+
+    init(excursion: Double = -0.25, returnLevel: Double = 0.65, returnHold: Double = 0) {
+        self.returnHold = returnHold
         self.excursion = excursion
         self.returnLevel = returnLevel
     }
 
-    private enum Phase { case waiting, down, lifting, raised }
+    private enum Phase { case waiting, down, lifting, raised, confirming(Double) }
     private var phase: Phase = .waiting
     private var sign = 1.0
     private var filtered: Double?
@@ -199,9 +202,21 @@ struct CurlCounter {
             }
         case .raised:
             if angle >= returnLevel {
-                if time - liftStart >= 0.45 && time - topTime >= 0.15 {
+                phase = .down
+                guard time - liftStart >= 0.45, time - topTime >= 0.15 else { return }
+                if returnHold > 0 {
+                    phase = .confirming(time)
+                } else {
                     reps += 1
                 }
+            }
+        case .confirming(let since):
+            // A wrist moving out of position can cross the return threshold
+            // briefly. Require a sustained return with some tolerance for noise.
+            if angle < returnLevel - 0.07 {
+                phase = .waiting
+            } else if time - since >= returnHold {
+                reps += 1
                 phase = .down
             }
         }
@@ -253,7 +268,7 @@ struct PressCounter {
 struct RepCounters {
     private var curls = CurlCounter()
     private var raises = CurlCounter(excursion: 0.24, returnLevel: 0.76)
-    private var extensions = CurlCounter(excursion: 0.28, returnLevel: 0.79)
+    private var extensions = CurlCounter(excursion: 0.28, returnLevel: 0.79, returnHold: 0.16)
     private var presses = PressCounter()
 
     subscript(exercise: String?) -> Int? {
