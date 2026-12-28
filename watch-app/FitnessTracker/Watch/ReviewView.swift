@@ -26,7 +26,7 @@ struct ReviewView: View {
                         editingReps = true
                     } label: {
                         HStack {
-                            Text("Reps")
+                            Text(set.exercise == "Bicep Curl" ? "Edit reps" : "Reps")
                             Spacer()
                             Text(recorder.review.reps.map(String.init) ?? "Choose")
                         }

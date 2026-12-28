@@ -132,3 +132,55 @@ extension Recording {
         }
     }
 }
+
+// Gravity along the forearm. Establish the sign from the initial arm-down pose
+// so a reversed watch orientation gives the same count.
+struct CurlCounter {
+    private enum Phase { case waiting, down, lifting, raised }
+    private var phase: Phase = .waiting
+    private var sign = 1.0
+    private var filtered: Double?
+    private var lastTime: Double?
+    private var liftStart = 0.0
+    private var topTime = 0.0
+    private(set) var reps = 0
+
+    mutating func add(time: Double, gravityX: Double) {
+        guard time.isFinite, gravityX.isFinite else { return }
+        let dt = time - (lastTime ?? time)
+        if dt > 0.25 || dt <= 0 {
+            phase = .waiting
+            filtered = nil
+        }
+        lastTime = time
+        let previous = filtered ?? gravityX
+        let x = previous + (gravityX - previous) * dt / (0.055 + max(0, dt))
+        filtered = x
+        let angle = x * sign
+        switch phase {
+        case .waiting:
+            if abs(x) >= 0.75 {
+                sign = x < 0 ? -1 : 1
+                phase = .down
+            }
+        case .down:
+            if angle < 0.5 {
+                liftStart = time
+                phase = .lifting
+            }
+        case .lifting:
+            if angle >= 0.65 { phase = .down }
+            if angle <= -0.25 {
+                topTime = time
+                phase = .raised
+            }
+        case .raised:
+            if angle >= 0.65 {
+                if time - liftStart >= 0.45 && time - topTime >= 0.15 {
+                    reps += 1
+                }
+                phase = .down
+            }
+        }
+    }
+}

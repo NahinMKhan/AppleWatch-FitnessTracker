@@ -176,15 +176,26 @@ struct SetView: View {
                     .lineLimit(2)
                     .minimumScaleFactor(0.7)
                     .fixedSize(horizontal: false, vertical: true)
+                if let reps = recorder.liveReps {
+                    Text(reps == 1 ? "1 rep" : "\(reps) reps")
+                        .font(.system(.largeTitle, design: .rounded, weight: .bold))
+                        .foregroundStyle(.green)
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.65)
+                        .contentTransition(.numericText())
+                }
                 Text(start, style: .timer)
-                    .font(.system(.title, design: .rounded, weight: .medium))
+                    .font(.system(recorder.liveReps == nil ? .title : .headline, design: .rounded, weight: .medium))
                     .monospacedDigit()
                     .lineLimit(1)
                     .minimumScaleFactor(0.65)
-                Text((recorder.count ?? 0) == 0 ? "Waiting for motion…" : "\(recorder.count ?? 0) samples")
-                    .font(.caption)
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
+                if recorder.liveReps == nil || recorder.count == 0 {
+                    Text((recorder.count ?? 0) == 0 ? "Waiting for motion…" : "\(recorder.count ?? 0) samples")
+                        .font(.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                }
             }
             .multilineTextAlignment(.center)
             .frame(maxWidth: .infinity, maxHeight: 96)

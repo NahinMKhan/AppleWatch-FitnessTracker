@@ -9,6 +9,7 @@ final class MotionRecorder: NSObject, ObservableObject {
     @Published private(set) var participants: [UUID]
     @Published private(set) var startedAt: Date?
     @Published private(set) var count: Int?
+    @Published private(set) var liveReps: Int?
     @Published private(set) var pending: Recording?
     @Published private(set) var saving = false
     @Published var message: String?
@@ -145,7 +146,8 @@ final class MotionRecorder: NSObject, ObservableObject {
         active = recording
         startedAt = recording.start
         count = 0
-        let buffer = SampleBuffer()
+        let buffer = SampleBuffer(isCurl: recording.exercise == "Bicep Curl")
+        liveReps = recording.exercise == "Bicep Curl" ? 0 : nil
         capture = buffer
         let id = recording.id
         let origin = recording.startUptime
@@ -162,12 +164,14 @@ final class MotionRecorder: NSObject, ObservableObject {
             let g = motion.rotationRate
             let gravity = motion.gravity
             let q = motion.attitude.quaternion
-            let n = buffer.append(Sample(uptime: motion.timestamp, values: [
+            let (n, reps, changed) = buffer.append(Sample(uptime: motion.timestamp, values: [
                 a.x, a.y, a.z, g.x, g.y, g.z, gravity.x, gravity.y, gravity.z, q.x, q.y, q.z, q.w
             ]))
-            if n == 1 || n.isMultiple(of: 10) {
+            if changed || n == 1 || n.isMultiple(of: 10) {
                 Task { @MainActor in
-                    if self?.active?.id == id { self?.count = n }
+                    guard let self, self.active?.id == id, n > (self.count ?? 0) else { return }
+                    self.count = n
+                    if self.liveReps != reps { self.liveReps = reps }
                 }
             }
         }
@@ -177,7 +181,9 @@ final class MotionRecorder: NSObject, ObservableObject {
         guard var recording = active else { return }
         recording.end = Date()
         manager.stopDeviceMotionUpdates()
-        recording.samples = capture?.snapshot() ?? []
+        let snapshot = capture?.snapshot()
+        recording.samples = snapshot?.samples ?? []
+        liveReps = nil
         capture = nil
         session?.end()
         session = nil
@@ -190,6 +196,7 @@ final class MotionRecorder: NSObject, ObservableObject {
             return
         }
         review = Review()
+        if recording.trigger == "manual" { review.reps = snapshot?.reps }
         pending = recording
         persistReview()
         if recording.load == nil { Task { await save() } }
@@ -243,17 +250,26 @@ private final class SampleBuffer: @unchecked Sendable {
     private let lock = NSLock()
     private var samples: [Sample] = []
 
-    func append(_ sample: Sample) -> Int {
+    private var counter: CurlCounter?
+
+    init(isCurl: Bool) {
+        counter = isCurl ? CurlCounter() : nil
+    }
+
+    func append(_ sample: Sample) -> (Int, Int?, Bool) {
         lock.lock()
         defer { lock.unlock() }
         samples.append(sample)
-        return samples.count
+        let before = counter?.reps
+        // The seventh motion value is gravity.x (after acceleration and rotation).
+        counter?.add(time: sample.uptime, gravityX: sample.values[6])
+        return (samples.count, counter?.reps, before != counter?.reps)
     }
 
-    func snapshot() -> [Sample] {
+    func snapshot() -> (samples: [Sample], reps: Int?) {
         lock.lock()
         defer { lock.unlock() }
-        return samples
+        return (samples, counter?.reps)
     }
 }
 

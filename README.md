@@ -7,7 +7,7 @@ offline from Apple Watch motion. The demo should take under three minutes.
 
 The watch records motion and set labels for reps-in-reserve (RIR) training.
 The paired iPhone receives CSVs and exports them through the share sheet.
-Rep counts and RIR are entered manually. Similar wrist movements can be hard to distinguish,
+Bicep Curl shows a live rep estimate. Other rep counts and RIR are entered manually. Similar wrist movements can be hard to distinguish,
 especially during leg exercises when the wrist stays still.
 
 ## Folder guide
@@ -43,11 +43,14 @@ watchOS 10 or newer simulator. The companion requires iOS 17 or newer.
    last load per lift. Check it before every set.
 3. Tap **Start set**. With a new exercise the app prompts for weight
    first. Allow Motion and Workouts when prompted.
-   Wait for the sample count to advance before moving. The watch runs a
+   Wait for motion to start. For **Bicep Curl**, lower your watch arm to your side first.
+   Curl up past horizontal, then lower fully. The count advances on the return.
+   Use **Edit reps** to correct the estimate before saving. Short movements,
+   different arm angles and unrelated wrist movements can affect the count. The watch runs a
    HealthKit session until **End set**, including while your wrist is down.
    Avoid starting another workout at the same time. If the review warns
    about missing motion, repeat the set before using it for training.
-4. Tap **Reps** and confirm the number of completed reps, excluding any
+4. Tap **Reps** or **Edit reps** and confirm the number of completed reps, excluding any
    failed attempt. Enter your estimated reps left (0–4, 5+ or Unsure),
    select why you stopped and tap **Save**. Choose **Failed next rep** only
    for an actual unsuccessful attempt. A self-reported 0 alone does not
