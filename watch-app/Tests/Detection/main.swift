@@ -1,0 +1,45 @@
+import Foundation
+
+let url = URL(fileURLWithPath: CommandLine.arguments[1])
+let model = try JSONDecoder().decode(RecoFitModel.self, from: Data(contentsOf: url))
+precondition(model.labels.contains("Bicep Curl") && model.trees.count == 48)
+var idle = Array(repeating: 0.0, count: 13)
+idle[8] = -1
+let still = (0..<400).map { Sample(uptime: Double($0)/50, values: idle) }
+precondition(model.classify(still.suffix(300)) == nil)
+precondition(model.classify(still.prefix(299)) == nil)
+var draft = Recording(workout: Workout(), exercise: AutoDetector.mode, load: nil, includeHeartRate: false)
+draft.autoDetected = true
+precondition(!draft.readyToSave)
+draft.exercise = "Shoulder Press"
+draft.number = 1
+draft.suggestedExercise = "Lateral Raise"
+draft.samples = still
+precondition(draft.readyToSave)
+let rows = draft.csv(pulses: []).split(separator: "\n")
+precondition(rows[1].hasPrefix("Shoulder Press,") && rows[1].hasSuffix(",auto,Lateral Raise"))
+precondition(rows[0].split(separator: ",").count == rows[1].split(separator: ",", omittingEmptySubsequences: false).count)
+let restored = try JSONDecoder().decode(Recording.self, from: JSONEncoder().encode(draft))
+precondition(restored.readyToSave && restored.exercise == "Shoulder Press")
+let manual = Recording(workout: Workout(), exercise: "Bicep Curl", load: Load(), includeHeartRate: false)
+precondition(!manual.isAuto && !manual.readyToSave)
+print("Idle, draft recovery, label correction and collection checks passed")
+
+// Replay an optional watch CSV without looking at its exercise or rep labels.
+if CommandLine.arguments.count > 2 {
+    var detector = AutoDetector(model: model)
+    var curls = CurlCounter()
+    var samples = [Sample]()
+    for row in try String(contentsOfFile: CommandLine.arguments[2], encoding: .utf8).split(separator: "\n").dropFirst() {
+        let columns = row.split(separator: ",", omittingEmptySubsequences: false)
+        let sample = Sample(uptime: Double(columns[14])!, values: columns[16...28].map { Double($0)! })
+        samples.append(sample)
+        curls.add(time: sample.uptime, gravityX: sample.values[6])
+        let before = detector.suggestion
+        detector.update(samples)
+        if samples.count < 350 { precondition(detector.suggestion == nil) }
+        if before != detector.suggestion { print(samples.count, detector.suggestion ?? "Unknown") }
+    }
+    if detector.suggestion == "Bicep Curl" { print("Reps", curls.reps) }
+    if CommandLine.arguments.count > 3 { precondition(detector.suggestion == CommandLine.arguments[3]) }
+}

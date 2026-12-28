@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct SetView: View {
-    private static let exercises = [
+    static let exercises = [
         "Bicep Curl", "Tricep Pushdowns", "Overhead Tricep Extensions",
         "Tricep Extensions", "Lateral Raise", "Shoulder Press",
         "Lat Pulldowns", "Lat Rows", "Chest Press", "Bench Press",
@@ -15,6 +15,7 @@ struct SetView: View {
         var id: String { rawValue }
     }
 
+    @AppStorage("autoDetect") private var automatic = true
     @State private var selection = exercises[0]
     @State private var sheet: Sheet?
     @StateObject private var recorder = MotionRecorder()
@@ -34,6 +35,23 @@ struct SetView: View {
                 ReviewView(recorder: recorder, set: set)
             } else if let start = recorder.startedAt {
                 progress(since: start)
+            } else if automatic {
+                VStack(spacing: 8) {
+                    Label("Auto Detect", systemImage: "waveform")
+                        .font(.headline).foregroundStyle(.green)
+                    Text("One exercise per set")
+                        .font(.caption).foregroundStyle(.secondary)
+                    ActionButton(title: "Start set", icon: "play.fill") {
+                        recorder.start(exercise: AutoDetector.mode, load: nil, heartRate: heartRate)
+                    }
+                    HStack {
+                        Button("Data Collection") { automatic = false }
+                            .font(.caption).lineLimit(1).minimumScaleFactor(0.7)
+                        Button { sheet = .workout } label: { Image(systemName: "ellipsis") }
+                            .accessibilityLabel("Session settings")
+                    }
+                }
+                .padding(.horizontal, 6)
             } else {
                 setup
             }
@@ -137,12 +155,12 @@ struct SetView: View {
     }
 
     private var exerciseList: some View {
-        ScrollViewReader { proxy in
-            List {
-                Section("Exercise") { exerciseRows(Self.exercises) }
-                Section("Other activities") { exerciseRows(Self.otherActivities) }
+        List {
+            Button { automatic = true; sheet = nil } label: {
+                Label("Auto Detect", systemImage: "waveform").foregroundStyle(.green)
             }
-            .onAppear { proxy.scrollTo(selection, anchor: .center) }
+            Section("Exercise") { exerciseRows(Self.exercises) }
+            Section("Other activities") { exerciseRows(Self.otherActivities) }
         }
     }
 
@@ -171,7 +189,7 @@ struct SetView: View {
     private func progress(since start: Date) -> some View {
         VStack(spacing: 12) {
             VStack(spacing: 2) {
-                Text(selection)
+                Text(automatic ? (recorder.detectedExercise ?? "Detecting…") : selection)
                     .font(.subheadline.weight(.semibold))
                     .lineLimit(2)
                     .minimumScaleFactor(0.7)
@@ -191,7 +209,8 @@ struct SetView: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.65)
                 if recorder.liveReps == nil || recorder.count == 0 {
-                    Text((recorder.count ?? 0) == 0 ? "Waiting for motion…" : "\(recorder.count ?? 0) samples")
+                    Text(automatic ? ((recorder.count ?? 0) < 350 ? "Keep moving" : "Review after set") :
+                         (recorder.count ?? 0) == 0 ? "Waiting for motion…" : "\(recorder.count ?? 0) samples")
                         .font(.caption)
                         .monospacedDigit()
                         .foregroundStyle(.secondary)

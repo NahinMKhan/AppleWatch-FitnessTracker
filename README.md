@@ -12,7 +12,7 @@ especially during leg exercises when the wrist stays still.
 
 ## Folder guide
 
-- `watch-app/` holds the Xcode project, iPhone app, watch app and final Core ML model.
+- `watch-app/` holds the Xcode project, iPhone app, watch app and bundled RecoFit model.
 - `ml/src/` holds Python training and export scripts.
 - `ml/notebooks/` holds exploratory notebooks.
 - `data/raw/` stores original recordings locally.
@@ -28,7 +28,25 @@ then select the watch app scheme and run it on the paired Apple Watch.
 For a simulator check, select the FitnessTracker Watch App scheme and a
 watchOS 10 or newer simulator. The companion requires iOS 17 or newer.
 
-## Record a workout
+## Auto Detect (beta)
+
+Start a set without choosing a lift. Perform one exercise per set and tap
+**End set** when finished. After about seven seconds the watch can suggest
+Bicep Curl, Lateral Raise, Shoulder Press or Overhead Tricep Extensions.
+Two consecutive six-second windows must agree. The last stable suggestion
+stays visible during rest. If there's no match, choose the exercise at review.
+Tap a suggested exercise to correct it. Weight and reps are optional in this mode.
+Only Bicep Curl counts reps automatically. It tracks motion from the start
+and enables rep taps after recognition, without replaying taps for earlier reps.
+Save confirms the label. Other movements may look similar, so check the guess.
+
+Tap **Data Collection** to return to the full labeling flow below. From
+collection, tap the exercise name and choose **Auto Detect** at the top.
+The watch remembers the selected mode. Both modes work offline.
+
+[Training, validation and limitations](ml/README.md)
+
+## Data Collection
 
 1. Open the iPhone app once. On the watch, tap **Set 1 …** to see the
    session and participant. The first session is created automatically.
@@ -90,6 +108,7 @@ files and drafts retain their original units.
 | `label`, `weight`, `unit`, `set_number` | Activity, external load and set within exercise |
 | `start_utc`, `end_utc`, `rest_s` | ISO timestamps and seconds since previous lift, blank for first lift |
 | `end_trigger` | manual, motion_gap, motion_error, workout_interrupted, workout_error or legacy background |
+| `recording_mode`, `suggested_exercise` | auto or collection and original model suggestion, if any. The label column holds the user-accepted exercise. Older files omit these fields. |
 | `completed_reps`, `reported_rir`, `stop_reason` | Set-level labels. Treat 5+ as a lower bound and unknown as missing |
 | `uptime_s`, `elapsed_s` | Core Motion timestamp and seconds since set start |
 | `ax_g` … `az_g`, `gx_rad_s` … `gz_rad_s` | User acceleration in g and rotation rate in rad/s |

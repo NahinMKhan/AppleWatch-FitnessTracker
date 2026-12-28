@@ -62,9 +62,17 @@ struct Recording: Codable {
     let id: UUID
     let participant: UUID
     let session: UUID
-    let exercise: String
-    let load: Load?
-    let number: Int?
+    var exercise: String
+    var load: Load?
+    var number: Int?
+    var autoDetected: Bool?
+    var suggestedExercise: String?
+    var autoCurlCount: Int?
+    var isAuto: Bool { autoDetected == true }
+    var readyToSave: Bool {
+        if isAuto { return number != nil }
+        return load == nil || review.complete
+    }
     let rest: Double?
     let start: Date
     let startUptime: Double
@@ -100,7 +108,9 @@ struct Recording: Codable {
             review.reps.map(String.init) ?? "", review.rir ?? "", review.reason?.rawValue ?? ""
         ]
         let metadata = fields.joined(separator: ",")
-        var output = "label,participant_id,session_id,set_id,start_utc,end_utc,end_trigger,set_number,rest_s,weight,unit,completed_reps,reported_rir,stop_reason,uptime_s,elapsed_s,ax_g,ay_g,az_g,gx_rad_s,gy_rad_s,gz_rad_s,gravity_x_g,gravity_y_g,gravity_z_g,qx,qy,qz,qw,heart_rate_bpm,heart_rate_elapsed_s\n"
+        var output = "label,participant_id,session_id,set_id,start_utc,end_utc,end_trigger,set_number,rest_s,weight,unit,completed_reps,reported_rir,stop_reason,uptime_s,elapsed_s,ax_g,ay_g,az_g,gx_rad_s,gy_rad_s,gz_rad_s,gravity_x_g,gravity_y_g,gravity_z_g,qx,qy,qz,qw,heart_rate_bpm,heart_rate_elapsed_s,recording_mode,suggested_exercise\n"
+        let mode = isAuto ? "auto" : "collection"
+        let suggestion = suggestedExercise ?? ""
         var pulseIndex = 0
         for sample in samples {
             let elapsed = sample.uptime - startUptime
@@ -113,7 +123,7 @@ struct Recording: Codable {
                 let pulse = pulses[pulseIndex - 1]
                 heart = "\(pulse.bpm),\(pulse.date.timeIntervalSince(start))"
             }
-            output += "\(metadata),\(sample.uptime),\(elapsed),\(motion),\(heart)\n"
+            output += "\(metadata),\(sample.uptime),\(elapsed),\(motion),\(heart),\(mode),\(suggestion)\n"
         }
         return output
     }

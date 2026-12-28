@@ -4,14 +4,25 @@ struct ReviewView: View {
     @ObservedObject var recorder: MotionRecorder
     let set: Recording
     @State private var discarding = false
+    @State private var editingExercise = false
+    @State private var editingLoad = false
     @State private var editingReps = false
     @State private var reps = 10
 
     var body: some View {
         ScrollView {
             VStack(spacing: 9) {
-                Text(set.exercise).font(.system(.headline, design: .rounded))
-                if let load = set.load, let number = set.number {
+                if set.isAuto {
+                    Text(set.number == nil ? "No clear match" : "Check exercise")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Button(set.number == nil ? "Choose exercise" : set.exercise) { editingExercise = true }
+                    if set.number != nil {
+                        Button(set.load?.display ?? "Add weight") { editingLoad = true }
+                    }
+                } else {
+                    Text(set.exercise).font(.system(.headline, design: .rounded))
+                }
+                if !set.isAuto, let load = set.load, let number = set.number {
                     Text("Set \(number) · \(load.display)").foregroundStyle(.secondary)
                 }
                 if set.incompleteMotion {
@@ -20,7 +31,7 @@ struct ReviewView: View {
                 } else if set.trigger != "manual" {
                     Text("Recording interrupted").font(.caption)
                 }
-                if set.load != nil {
+                if set.load != nil || (set.isAuto && set.number != nil) {
                     Button {
                         reps = recorder.review.reps ?? 10
                         editingReps = true
@@ -33,6 +44,8 @@ struct ReviewView: View {
                         .recorderControl()
                     }
                     .buttonStyle(.plain)
+                }
+                if !set.isAuto && set.load != nil {
                     Text("Reps left").font(.subheadline)
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 3)) {
                         ForEach(["0", "1", "2", "3", "4", "5+"], id: \.self) { value in
@@ -55,12 +68,12 @@ struct ReviewView: View {
 
                 if recorder.saving {
                     ProgressView()
-                } else if set.load == nil || recorder.review.complete {
+                } else if set.readyToSave {
                     ActionButton(title: "Save", icon: "checkmark") {
                         Task { await recorder.save() }
                     }
                 } else {
-                    Text("Choose reps, reps left and a reason to save.")
+                    Text(set.isAuto ? "Choose an exercise to save." : "Choose reps, reps left and a reason to save.")
                         .foregroundStyle(.secondary)
                         .font(.caption)
                 }
@@ -73,6 +86,17 @@ struct ReviewView: View {
             .multilineTextAlignment(.center)
             .padding(.horizontal, 6)
             .disabled(recorder.saving)
+        }
+        .sheet(isPresented: $editingExercise) {
+            List(SetView.exercises, id: \.self) { label in
+                Button(label) { recorder.relabel(label); editingExercise = false }
+            }
+        }
+        .sheet(isPresented: $editingLoad) {
+            WeightView(initial: set.load ?? recorder.load(for: set.exercise) ?? Load(), startAfter: false) {
+                recorder.setAutoLoad($0)
+                editingLoad = false
+            }
         }
         .sheet(isPresented: $editingReps) {
             VStack {

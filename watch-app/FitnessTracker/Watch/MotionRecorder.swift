@@ -11,6 +11,7 @@ final class MotionRecorder: NSObject, ObservableObject {
     @Published private(set) var startedAt: Date?
     @Published private(set) var count: Int?
     @Published private(set) var liveReps: Int?
+    @Published private(set) var detectedExercise: String?
     @Published private(set) var pending: Recording?
     @Published private(set) var saving = false
     @Published var message: String?
@@ -105,6 +106,10 @@ final class MotionRecorder: NSObject, ObservableObject {
             message = "Motion is unavailable. Recording did not start."
             return
         }
+        if exercise == AutoDetector.mode && RecoFitModel.bundled == nil {
+            message = "Auto Detect model unavailable. Use Data Collection."
+            return
+        }
         preparing = true
         let plan = Recording(workout: workout, exercise: exercise, load: load?.pounds, includeHeartRate: heartRate)
         request = plan
@@ -147,7 +152,7 @@ final class MotionRecorder: NSObject, ObservableObject {
         active = recording
         startedAt = recording.start
         count = 0
-        let buffer = SampleBuffer(isCurl: recording.exercise == "Bicep Curl")
+        let buffer = SampleBuffer(exercise: recording.exercise)
         liveReps = recording.exercise == "Bicep Curl" ? 0 : nil
         capture = buffer
         let id = recording.id
@@ -165,13 +170,18 @@ final class MotionRecorder: NSObject, ObservableObject {
             let g = motion.rotationRate
             let gravity = motion.gravity
             let q = motion.attitude.quaternion
-            let (n, reps, changed) = buffer.append(Sample(uptime: motion.timestamp, values: [
+            let (n, reps, changed, prediction) = buffer.append(Sample(uptime: motion.timestamp, values: [
                 a.x, a.y, a.z, g.x, g.y, g.z, gravity.x, gravity.y, gravity.z, q.x, q.y, q.z, q.w
             ]))
             if changed || n == 1 || n.isMultiple(of: 10) {
                 Task { @MainActor in
                     guard let self, self.active?.id == id, n > (self.count ?? 0) else { return }
                     self.count = n
+                    if self.detectedExercise != prediction { self.detectedExercise = prediction }
+                    if self.liveReps == nil || reps == nil {
+                        if self.liveReps != reps { self.liveReps = reps }
+                        return
+                    }
                     // Compare displayed counts so a queued sample refresh cannot double-tap.
                     if let reps, let previous = self.liveReps, reps > previous {
                         self.liveReps = reps
@@ -192,6 +202,7 @@ final class MotionRecorder: NSObject, ObservableObject {
         let snapshot = capture?.snapshot()
         recording.samples = snapshot?.samples ?? []
         liveReps = nil
+        detectedExercise = nil
         capture = nil
         session?.end()
         session = nil
@@ -204,10 +215,36 @@ final class MotionRecorder: NSObject, ObservableObject {
             return
         }
         review = Review()
-        if recording.trigger == "manual" { review.reps = snapshot?.reps }
+        if recording.exercise == AutoDetector.mode {
+            recording.autoDetected = true
+            recording.suggestedExercise = snapshot?.prediction
+            if recording.trigger == "manual" { recording.autoCurlCount = snapshot?.reps }
+            if let label = recording.suggestedExercise {
+                recording.exercise = label
+                recording.number = workout.nextSet(for: label)
+                if label == "Bicep Curl" { review.reps = recording.autoCurlCount }
+            }
+        } else if recording.trigger == "manual" {
+            review.reps = snapshot?.reps
+        }
         pending = recording
         persistReview()
-        if recording.load == nil { Task { await save() } }
+        if !recording.isAuto && recording.load == nil { Task { await save() } }
+    }
+
+    func relabel(_ label: String) {
+        guard var set = pending, set.isAuto, label != set.exercise else { return }
+        set.exercise = label
+        set.number = workout.nextSet(for: label)
+        set.load = nil
+        pending = set
+        review.reps = label == "Bicep Curl" ? set.autoCurlCount : nil
+    }
+
+    func setAutoLoad(_ load: Load) {
+        guard pending?.isAuto == true else { return }
+        pending?.load = load
+        persistReview()
     }
 
     private func persistReview() {
@@ -222,7 +259,7 @@ final class MotionRecorder: NSObject, ObservableObject {
     }
 
     func save() async {
-        guard !saving, let recording = pending, recording.load == nil || recording.review.complete else { return }
+        guard !saving, let recording = pending, recording.readyToSave else { return }
         saving = true
         defer { saving = false }
         do {
@@ -260,24 +297,33 @@ private final class SampleBuffer: @unchecked Sendable {
 
     private var counter: CurlCounter?
 
-    init(isCurl: Bool) {
-        counter = isCurl ? CurlCounter() : nil
+    private var detector: AutoDetector?
+
+    init(exercise: String) {
+        if exercise == AutoDetector.mode, let model = RecoFitModel.bundled {
+            detector = AutoDetector(model: model)
+        }
+        // Track the initial curls while waiting for the classifier to identify the set.
+        counter = exercise == "Bicep Curl" || detector != nil ? CurlCounter() : nil
     }
 
-    func append(_ sample: Sample) -> (Int, Int?, Bool) {
+    func append(_ sample: Sample) -> (Int, Int?, Bool, String?) {
         lock.lock()
         defer { lock.unlock() }
         samples.append(sample)
         let before = counter?.reps
         // The seventh motion value is gravity.x (after acceleration and rotation).
         counter?.add(time: sample.uptime, gravityX: sample.values[6])
-        return (samples.count, counter?.reps, before != counter?.reps)
+        detector?.update(samples)
+        let prediction = detector?.suggestion
+        let showCount = detector == nil || prediction == "Bicep Curl"
+        return (samples.count, showCount ? counter?.reps : nil, before != counter?.reps, prediction)
     }
 
-    func snapshot() -> (samples: [Sample], reps: Int?) {
+    func snapshot() -> (samples: [Sample], reps: Int?, prediction: String?) {
         lock.lock()
         defer { lock.unlock() }
-        return (samples, counter?.reps)
+        return (samples, counter?.reps, detector?.suggestion)
     }
 }
 

@@ -31,11 +31,11 @@ struct PhoneRecording: Identifiable {
         var parts: [String] = []
         if let number = fields["set_number"], !number.isEmpty {
             parts.append("Set \(number)")
-            if let weight = fields["weight"], let unit = fields["unit"] {
+            if let weight = fields["weight"], let unit = fields["unit"], !weight.isEmpty {
                 parts.append(Double(weight) == 0 ? "Bodyweight" : "\(weight) \(unit)")
             }
-            if let reps = fields["completed_reps"] { parts.append("\(reps) reps") }
-            if let rir = fields["reported_rir"] { parts.append("RIR \(rir)") }
+            if let reps = fields["completed_reps"], !reps.isEmpty { parts.append("\(reps) reps") }
+            if let rir = fields["reported_rir"], !rir.isEmpty { parts.append("RIR \(rir)") }
         }
         if fields["end_trigger"].map({ $0 != "manual" }) == true { parts.append("Interrupted") }
         details = parts.joined(separator: " · ")
