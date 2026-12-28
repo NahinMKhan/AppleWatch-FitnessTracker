@@ -45,6 +45,45 @@ struct RecoFitModel: Decodable {
         return result
     }
 
+    // Watch-only fallback for presses where the forearm stays almost upright.
+    // A fixed mounting direction is not assumed. Require several rhythmic
+    // reversals and reject movement with substantial sideways acceleration.
+    static func verticalPress(_ samples: ArraySlice<Sample>) -> Bool {
+        guard samples.count == 300 else { return false }
+        var upright = 0
+        var totalEnergy = 0.0
+        var verticalEnergy = 0.0
+        var vertical = [Double]()
+        for sample in samples {
+            let v = sample.values
+            if abs(v[6]) >= 0.7 { upright += 1 }
+            let projection = v[0]*v[6] + v[1]*v[7] + v[2]*v[8]
+            vertical.append(projection)
+            verticalEnergy += projection * projection
+            totalEnergy += v[0]*v[0] + v[1]*v[1] + v[2]*v[2]
+        }
+        guard upright >= 270, verticalEnergy >= 0.62 * totalEnergy else { return false }
+
+        // Smooth over 180 ms, then test periods of 0.9 to 2.9 seconds.
+        var signal = (8..<vertical.count).map { vertical[($0-8)...$0].reduce(0, +) / 9 }
+        let mean = signal.reduce(0, +) / Double(signal.count)
+        signal = signal.map { $0 - mean }
+        guard signal.reduce(0, { $0 + $1*$1 }) > 0.10 * 0.10 * Double(signal.count) else { return false }
+        func correlation(_ lag: Int) -> Double {
+            var cross = 0.0, left = 0.0, right = 0.0
+            for i in lag..<signal.count {
+                let a = signal[i], b = signal[i-lag]
+                cross += a*b
+                left += a*a
+                right += b*b
+            }
+            return cross / max(1e-9, (left*right).squareRoot())
+        }
+        return stride(from: 46, through: 144, by: 2).contains { lag in
+            correlation(lag) > 0.68 && correlation(lag / 2) < -0.55
+        }
+    }
+
     func classify(_ samples: ArraySlice<Sample>) -> String? {
         guard samples.count == 300, let first = samples.first, let last = samples.last,
               (5.6...6.4).contains(last.uptime - first.uptime),
@@ -61,10 +100,11 @@ struct RecoFitModel: Decodable {
             }
             for i in labels.indices { votes[i] += node[i+1] }
         }
-        guard let best = votes.indices.max(by: { votes[$0] < votes[$1] }),
-              votes[best] >= threshold * Double(trees.count),
-              labels[best] != "Other" else { return nil }
-        return labels[best]
+        guard let best = votes.indices.max(by: { votes[$0] < votes[$1] }) else { return nil }
+        if labels[best] != "Other", votes[best] >= threshold * Double(trees.count) {
+            return labels[best]
+        }
+        return Self.verticalPress(samples) ? "Shoulder Press" : nil
     }
 }
 

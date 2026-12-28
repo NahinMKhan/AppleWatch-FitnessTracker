@@ -57,3 +57,11 @@ speed or equipment. The model has no automatic set boundary detection.
 Evaluate whole sets on fresh watch users before expanding the supported list.
 Keep the initial suggestion separate from the confirmed label and exclude
 uncorrected predictions from ground truth. No automatic retraining occurs.
+
+## Watch shoulder press fallback
+
+When the trees abstain, the watch checks for a nearly vertical forearm,
+primarily vertical acceleration and repeating up/down motion. The same
+two-window confirmation applies. This rule uses Apple's gravity estimate
+and is excluded from the RecoFit-only metrics above. Other rhythmic movements
+with an upright forearm may look similar. Confirm the exercise at review.

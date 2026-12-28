@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct PhoneRecording: Identifiable {
     let id: URL
@@ -44,6 +45,9 @@ struct PhoneRecording: Identifiable {
 
 @main
 struct FitnessPhoneApp: App {
+    @Environment(\.scenePhase) private var phase
+    // Opt in for a single development launch. Never persist this preference.
+    @State private var keepAwake = ProcessInfo.processInfo.environment["FITNESS_TEST_AWAKE"] == "1"
     @StateObject private var sync = RecordingSync.shared
 
     init() { RecordingSync.shared.activate() }
@@ -64,13 +68,26 @@ struct FitnessPhoneApp: App {
                 .background(Color.black.ignoresSafeArea())
                 .navigationTitle("Recordings")
                 .toolbar {
+                    if keepAwake {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button("Allow Sleep") {
+                                keepAwake = false
+                                UIApplication.shared.isIdleTimerDisabled = false
+                            }
+                        }
+                    }
                     if !sync.files.isEmpty {
-                        ShareLink(items: sync.files.map(\.id)) { Text("Export all") }
+                        ToolbarItem(placement: .topBarTrailing) {
+                            ShareLink(items: sync.files.map(\.id)) { Text("Export all") }
+                        }
                     }
                 }
                 .alert("Sync issue", isPresented: Binding(get: { sync.error != nil }, set: { _ in sync.error = nil })) {
                     Button("OK") {}
                 } message: { Text(sync.error ?? "") }
+            }
+            .onChange(of: phase, initial: true) { _, state in
+                UIApplication.shared.isIdleTimerDisabled = keepAwake && state == .active
             }
             .tint(.white)
             .preferredColorScheme(.dark)

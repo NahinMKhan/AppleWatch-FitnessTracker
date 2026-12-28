@@ -43,3 +43,20 @@ if CommandLine.arguments.count > 2 {
     if detector.suggestion == "Bicep Curl" { print("Reps", curls.reps) }
     if CommandLine.arguments.count > 3 { precondition(detector.suggestion == CommandLine.arguments[3]) }
 }
+
+// Synthetic 1.6 s presses, horizontal oscillations and a single isolated jolt.
+func motion(axis: Int, tilt: Double = -1, periodic: Bool = true) -> [Sample] {
+    (0..<400).map { i in
+        var v = Array(repeating: 0.0, count: 13)
+        v[6] = tilt
+        v[8] = (1 - tilt * tilt).squareRoot()
+        v[axis] = periodic ? 0.35 * sin(Double(i) * .pi / 40) : (i == 150 ? 3 : 0)
+        v[4] = 0.4
+        return Sample(uptime: Double(i)/50, values: v)
+    }
+}
+precondition(RecoFitModel.verticalPress(motion(axis: 0).suffix(300)))
+precondition(!RecoFitModel.verticalPress(motion(axis: 1).suffix(300)))
+precondition(!RecoFitModel.verticalPress(motion(axis: 2, tilt: 0).suffix(300)))
+precondition(!RecoFitModel.verticalPress(motion(axis: 0, periodic: false).prefix(300)))
+print("Vertical press checks passed")
