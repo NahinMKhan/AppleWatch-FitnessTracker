@@ -1,0 +1,134 @@
+"""Online decoder. SetTracker.swift is a line-by-line port of Tracker.
+
+It consumes one network frame (0.16 s) at a time and never looks ahead.
+"""
+from dataclasses import dataclass, field
+import numpy as np
+
+HOP = 4 / 25
+PERIODS = 3.5 * (60 / 3.5) ** (np.arange(18) / 17)    # 0.56 to 9.6 s per repetition
+
+
+@dataclass
+class Config:
+    on: float = 0.8          # smoothed set probability that opens a set
+    off: float = 0.35
+    smooth: float = 0.12
+    back: float = 5.0        # seconds of repetitions recovered when a set opens
+    floor: float = 0.2       # smallest peak worth considering as a repetition
+    bias: float = 1.0        # evidence added to each peak
+    steady: float = 5.0      # penalty for an uneven tempo
+    even: float = 0.8        # every other peak below this share is a half repetition
+    open_reps: int = 4       # a set must contain this many repetitions
+    quiet: float = 5.0       # seconds without evidence before closing
+    evidence: float = 0.5
+
+
+def rhythm(frames, values, c):
+    """Choose the peaks that form the most convincing steady set.
+
+    A weak peak that falls on the beat is kept, and a strong one between beats
+    or during setup is dropped. Returns indices into frames.
+    """
+    if not len(frames):
+        return []
+    f, v = np.asarray(frames, float), np.asarray(values, float)
+    gain = np.log(v / (1 - v + 1e-4)) + c.bias
+    best, pick = -1e9, []
+    for period in PERIODS:
+        total, back = gain.copy(), np.full(len(f), -1)
+        for b in range(1, len(f)):
+            link = total[:b] - c.steady * np.log((f[b] - f[:b]) / period) ** 2
+            a = int(link.argmax())
+            if link[a] > 0:
+                total[b], back[b] = link[a] + gain[b], a
+        b = int(total.argmax())
+        if total[b] > best:
+            best, pick = total[b], [b]
+            while back[pick[-1]] >= 0:
+                pick.append(int(back[pick[-1]]))
+    pick = pick[::-1]
+    # Many movements produce a second, lower peak halfway. It shows as strict
+    # alternation, which real repetitions do not have.
+    if len(pick) >= 6:
+        a, b = pick[::2], pick[1::2]
+        if v[a].mean() < v[b].mean():
+            a, b = b, a
+        height = np.median(v[a])
+        if np.median(v[b]) < c.even * height and np.mean(v[b] < height) >= .8:
+            return a
+    return pick
+
+
+@dataclass
+class Set:
+    start: int
+    end: int = 0
+    peaks: list = field(default_factory=list)    # (frame, height)
+    reps: list = field(default_factory=list)
+    score: np.ndarray = None
+    weight: float = 0.0
+    confirmed: int = -1
+
+
+class Tracker:
+    def __init__(self, config=Config(), classes=29, live=True):
+        self.c, self.t, self.p = config, -1, 0.0
+        self.current, self.sets, self.recent = None, [], []
+        self.before, self.newest = 0.0, 0.0
+        self.classes, self.live = classes, live    # live=False counts once, when a set closes
+        self.last = -10 ** 9
+
+    def peak(self, p):
+        """Height of the previous frame if it was a local maximum, else 0."""
+        top = self.newest if self.newest >= self.c.floor and self.newest > self.before and self.newest >= p else 0.0
+        self.before, self.newest = self.newest, p
+        return top
+
+    def add(self, active, kind, rep):
+        """active, rep: probabilities. kind: log-probabilities over names."""
+        c = self.c
+        self.t += 1
+        self.p += c.smooth * (active - self.p)
+        top = self.peak(rep)
+        s = self.current
+        if s is None and self.p >= c.on:
+            # The smoothed probability crosses late, so the first repetitions
+            # have often been seen already.
+            s = self.current = Set(max(0, self.t - round(c.back / HOP)), score=np.zeros(self.classes))
+            s.peaks = [r for r in self.recent if r[0] >= s.start]
+            self.last = self.t
+        if s is None:
+            if top:
+                self.recent = (self.recent + [(self.t - 1, top)])[-12:]
+            return
+        if top:
+            s.peaks.append((self.t - 1, top))
+            if self.live or (s.confirmed < 0 and len(s.peaks) >= c.open_reps):
+                s.reps = [s.peaks[i][0] for i in rhythm(*zip(*s.peaks), c)]
+        if active > c.evidence:
+            s.score = s.score + active * kind
+            s.weight += active
+        if top > .5 or self.p > c.off:
+            self.last = self.t
+        if s.confirmed < 0 and len(s.reps) >= c.open_reps:
+            s.confirmed = self.t
+        if (self.t - self.last) * HOP >= c.quiet:
+            self.close()
+
+    def close(self):
+        s, self.current, self.recent = self.current, None, []
+        if s and s.confirmed >= 0:
+            s.reps = [s.peaks[i][0] for i in rhythm(*zip(*s.peaks), self.c)]
+            s.end = self.last
+            self.sets.append(s)
+
+
+def count(rep, c=Config()):
+    """Repetitions in a set whose limits are already known."""
+    t, peaks = Tracker(c), []
+    for i, p in enumerate([*rep, 0.0]):
+        top = t.peak(p)
+        if top:
+            peaks.append((i - 1, top))
+    return len(rhythm(*zip(*peaks), c)) if peaks else 0

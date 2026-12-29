@@ -70,7 +70,7 @@ struct ReviewView: View {
                 if set.number != nil && !set.incompleteMotion && set.trigger == "manual" {
                     Toggle("Teach watch", isOn: $teach)
                     if teach {
-                        Text("Check name and reps. Teach two sets to recognize your movement.")
+                        Text("Check name and reps. The watch learns your movement from this set.")
                             .font(.caption)
                     }
                 }

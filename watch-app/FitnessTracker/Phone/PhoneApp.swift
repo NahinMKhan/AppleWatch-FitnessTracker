@@ -38,7 +38,7 @@ struct PhoneRecording: Identifiable {
             if let reps = fields["completed_reps"], !reps.isEmpty { parts.append("\(reps) reps") }
             if let rir = fields["reported_rir"], !rir.isEmpty { parts.append("RIR \(rir)") }
         }
-        if fields["end_trigger"].map({ $0 != "manual" }) == true { parts.append("Interrupted") }
+        if fields["end_trigger"].map({ !["manual", "auto"].contains($0) }) == true { parts.append("Interrupted") }
         details = parts.joined(separator: " · ")
     }
 }

@@ -1,5 +1,5 @@
 // From the repo root, compile with:
-// swiftc watch-app/FitnessTracker/Watch/Recording.swift watch-app/Tests/main.swift -o /tmp/test-curls
+// swiftc watch-app/FitnessTracker/Watch/{Recording,ExerciseLibrary}.swift watch-app/Tests/main.swift -o /tmp/test-curls
 import Foundation
 
 func count(_ segments: [(Double, Int)], sign: Double = 1) -> Int {
@@ -76,3 +76,75 @@ precondition(simulate([upright, horizontal, passingThrough, gap, upright])[trice
 precondition(simulate([upright, horizontal, upright, horizontal, passingThrough, horizontal])[triceps] == 1)
 precondition(simulate([upright, horizontal, upright, horizontal, upright])[triceps] == 2)
 print("Extension return checks passed")
+
+// Recovery, corrections and export.
+var idle = Array(repeating: 0.0, count: 13)
+idle[8] = -1
+let still = (0..<400).map { Sample(uptime: Double($0)/50, values: idle) }
+var draft = Recording(workout: Workout(), exercise: AutoDetector.mode, load: nil, includeHeartRate: false)
+draft.autoDetected = true
+precondition(!draft.readyToSave)
+draft.exercise = "Shoulder Press"
+draft.number = 1
+draft.suggestedExercise = "Lateral Raise"
+draft.samples = still
+precondition(draft.readyToSave)
+let rows = draft.csv(pulses: []).split(separator: "\n")
+precondition(rows[1].hasPrefix("Shoulder Press,") && rows[1].hasSuffix(",auto,Lateral Raise,"))
+precondition(rows[0].split(separator: ",").count == rows[1].split(separator: ",", omittingEmptySubsequences: false).count)
+let restored = try JSONDecoder().decode(Recording.self, from: JSONEncoder().encode(draft))
+precondition(restored.readyToSave && restored.exercise == "Shoulder Press")
+let manual = Recording(workout: Workout(), exercise: "Bicep Curl", load: Load(), includeHeartRate: false)
+precondition(!manual.isAuto && !manual.readyToSave)
+draft.labelConfirmed = false
+precondition(draft.csv(pulses: []).split(separator: "\n")[1].hasSuffix(",auto,Lateral Raise,0"))
+print("Draft recovery, label correction and export checks passed")
+
+// Custom exercises keep the counter that best fits confirmed counts.
+var library = ExerciseLibrary()
+library.names = ["My lift"]
+let movement = (0..<750).map { index -> Sample in
+    var v = idle
+    let phase = Double(index) * .pi / 50
+    v[2] = 0.25 * sin(phase)
+    v[3] = 2 + 2 * sin(phase)
+    return Sample(uptime: Double(index) / 50, values: v)
+}
+library.calibrate("My lift", samples: movement, reps: 7)
+let stored = try JSONDecoder().decode(ExerciseLibrary.self, from: JSONEncoder().encode(library))
+var all = RepCounters()
+all.personal = stored.profiles
+for sample in movement { all.add(sample) }
+precondition((6...8).contains(all["My lift"]!))
+// Profiles saved by earlier versions also held model features. They still load.
+let legacy = Data(#"{"names":["My lift"],"examples":{"My lift":[[1,2]]},"errors":{}}"#.utf8)
+let migrated = try JSONDecoder().decode(ExerciseLibrary.self, from: legacy)
+precondition(migrated.names == ["My lift"])
+print("Custom exercise checks passed")
+
+for sign in [1.0, -1.0] {
+    var counter = RepCounters()
+    var time = 0.0
+    func hold(_ x: Double, _ y: Double) {
+        var v = idle
+        v[6] = sign*x
+        v[7] = sign*y
+        v[8] = -sqrt(1 - x*x - y*y)
+        for _ in 0..<20 {
+            time += 0.02
+            counter.add(Sample(uptime: time, values: v))
+        }
+    }
+    hold(0.3, 0.5)
+    hold(0.90, 0.30)
+    hold(0.98, 0.03)
+    for _ in 0..<10 {
+        hold(0.91, 0.32)
+        hold(0.98, 0.03)
+    }
+    hold(0.90, 0.3)
+    hold(0.2, 0.6)
+    hold(0.98, 0.03)
+    precondition(counter.estimates["Push Ups"] == 10)
+}
+print("Push-up checks passed")
