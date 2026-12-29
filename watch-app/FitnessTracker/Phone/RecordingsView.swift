@@ -33,7 +33,7 @@ struct PhoneRecording: Identifiable {
         if let number = fields["set_number"], !number.isEmpty {
             parts.append("Set \(number)")
             if let weight = fields["weight"], let unit = fields["unit"], !weight.isEmpty {
-                parts.append(Double(weight) == 0 ? "Bodyweight" : "\(weight) \(unit)")
+                parts.append(Double(weight) == 0 ? "Bodyweight" : "\(Double(weight)?.formatted() ?? weight) \(unit)")
             }
             if let reps = fields["completed_reps"], !reps.isEmpty { parts.append("\(reps) reps") }
             if let rir = fields["reported_rir"], !rir.isEmpty { parts.append("RIR \(rir)") }
@@ -109,10 +109,20 @@ struct RecordingsView: View {
         (files, bytes) = found
     }
 
+    private func entry(_ file: PhoneRecording) -> SetEntry? {
+        UUID(uuidString: file.id.deletingPathExtension().lastPathComponent).flatMap { store.history.entries[$0] }
+    }
+
+    /// Corrected sets show what the export will contain.
+    private func details(_ file: PhoneRecording) -> String {
+        guard let entry = entry(file), entry.edited else { return file.details }
+        let weight = entry.weight.map { $0 == 0 ? "Bodyweight" : "\($0.formatted()) \(entry.unit)" }
+        return [weight, entry.reps.map { "\($0) reps" }, "Corrected"].compactMap { $0 }.joined(separator: " · ")
+    }
+
     private func share<L: View>(_ files: [PhoneRecording], @ViewBuilder label: () -> L) -> some View {
         let items = files.map { file in
-            RecordingExport(file: file.id, entry: UUID(uuidString: file.id.deletingPathExtension().lastPathComponent)
-                .flatMap { store.history.entries[$0] })
+            RecordingExport(file: file.id, entry: entry(file))
         }
         return ShareLink(items: items, preview: { SharePreview($0.file.lastPathComponent) }, label: label)
     }
@@ -137,10 +147,11 @@ struct RecordingsView: View {
                     share([file]) {
                         HStack {
                             VStack(alignment: .leading, spacing: 5) {
-                                Text(file.exercise).font(.headline)
-                                if !file.details.isEmpty { Text(file.details).font(.subheadline) }
+                                Text(entry(file)?.exercise ?? file.exercise).font(.headline)
+                                if !file.details.isEmpty { Text(details(file)).font(.subheadline) }
                                 Text(file.date, style: .time).font(.caption).foregroundStyle(.secondary)
                             }
+                            .foregroundStyle(.white)
                             Spacer()
                             Image(systemName: "square.and.arrow.up")
                         }

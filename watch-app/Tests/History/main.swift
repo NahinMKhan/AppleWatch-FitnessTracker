@@ -80,6 +80,8 @@ let mine = log.workouts(person: "a")
 precondition(mine.map(\.sets.count) == [1, 1, 3] && log.workouts().count == 4 && log.people == ["a", "b"])
 precondition(mine[2].exercises.map(\.name) == ["Squats", "Lunges"] && mine[2].minutes == 10)
 precondition(mine[2].volume == 135 * 8 + 155 * 5)
+let squats = mine.flatMap(\.sets).filter { $0.exercise == "Squats" }.sorted { $0.start < $1.start }
+precondition(squats.map(log.isLatest) == [false, false, false, true])
 let progress = History.progress(of: "Squats", in: mine)
 precondition(progress.map(\.weight) == [155, 165, 145] && progress[0].reps == 8)
 precondition(History.best(of: "Squats", before: mine[0].start, in: mine) == 165)

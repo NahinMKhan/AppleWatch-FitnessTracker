@@ -292,7 +292,6 @@ extension View {
     func recorderPage() -> some View {
         self
             .foregroundStyle(.white)
-            .tint(.white)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color.black.ignoresSafeArea())
     }

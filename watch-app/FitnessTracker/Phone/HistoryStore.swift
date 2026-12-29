@@ -63,7 +63,7 @@ final class HistoryStore: ObservableObject {
     func update(_ entry: SetEntry) {
         history.update(entry)
         save()
-        RecordingSync.shared.sendCorrection(entry)
+        RecordingSync.shared.sendCorrection(entry, latest: history.isLatest(entry))
     }
 
     func remove(_ id: UUID) {

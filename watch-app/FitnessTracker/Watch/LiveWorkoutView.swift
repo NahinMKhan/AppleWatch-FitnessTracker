@@ -310,6 +310,15 @@ private struct SummaryView: View {
     @State private var editing: SetID?
 
     var body: some View {
+        // The navigation bar keeps scrolled rows from showing through the clock.
+        NavigationStack { list.navigationTitle("Workout").navigationBarTitleDisplayMode(.inline) }
+            .sheet(item: $editing) { SetEditor(workout: workout, id: $0.id, exercises: exercises) }
+            .confirmationDialog("Discard this workout?", isPresented: $discarding) {
+                Button("Discard", role: .destructive) { workout.discard() }
+            }
+    }
+
+    private var list: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 8) {
                 header
@@ -339,15 +348,10 @@ private struct SummaryView: View {
             .padding(.horizontal, 6)
             .disabled(workout.saving)
         }
-        .sheet(item: $editing) { SetEditor(workout: workout, id: $0.id, exercises: exercises) }
-        .confirmationDialog("Discard this workout?", isPresented: $discarding) {
-            Button("Discard", role: .destructive) { workout.discard() }
-        }
     }
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text("Workout").font(.system(.title3, design: .rounded, weight: .bold))
             HStack(spacing: 8) {
                 if let start = workout.startedAt, let end = workout.endedAt {
                     Text("\(max(1, Int(end.timeIntervalSince(start) / 60))) min")

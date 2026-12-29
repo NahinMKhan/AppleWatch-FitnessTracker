@@ -45,7 +45,8 @@ final class MotionSource {
 #if targetEnvironment(simulator)
 /// The simulator has no motion sensors, so it plays back exported recordings
 /// with rest between them. Set FITNESS_REPLAY to CSV paths separated by ":",
-/// and FITNESS_REST to the seconds of rest.
+/// and FITNESS_REST to the seconds of rest. FITNESS_QUIET shortens the minutes
+/// before a forgotten workout ends.
 private final class Replay: @unchecked Sendable {
     static let files: [String]? = ProcessInfo.processInfo.environment["FITNESS_REPLAY"]?
         .split(separator: ":").map(String.init)

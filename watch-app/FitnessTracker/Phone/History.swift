@@ -115,6 +115,11 @@ struct History: Codable, Equatable {
         entries[entry.id] = entry
     }
 
+    /// Whether this is the person's most recent set of its exercise.
+    func isLatest(_ entry: SetEntry) -> Bool {
+        !entries.values.contains { $0.person == entry.person && $0.exercise == entry.exercise && $0.start > entry.start }
+    }
+
     mutating func remove(_ id: UUID) {
         entries[id] = nil
         removed.insert(id)

@@ -19,7 +19,12 @@ final class LiveWorkout: ObservableObject {
 
     static let shared = LiveWorkout(recorder: .shared)
     /// Without a set for this long, ask. After as long again, end on its own.
-    private static let quietMinutes = 15
+    private static let quietMinutes: Double = {
+        #if targetEnvironment(simulator)
+        if let test = ProcessInfo.processInfo.environment["FITNESS_QUIET"].flatMap(Double.init) { return test }
+        #endif
+        return 15
+    }()
 
     @Published private(set) var phase = Phase.idle
     @Published private(set) var live = WorkoutEngine.Live()
@@ -39,6 +44,7 @@ final class LiveWorkout: ObservableObject {
     private var restAlert: Task<Void, Never>?
     private var watchdog: Task<Void, Never>?
     private var includeHeartRate = false
+    private var stopping: Task<Void, Never>?
     private var attempt = UUID()
 
     private var defaults: UserDefaults { .standard }
@@ -52,8 +58,8 @@ final class LiveWorkout: ObservableObject {
         let saved = Drafts.load()
         if !saved.isEmpty {
             log = SetLog(saved)
-            startedAt = saved.first?.start
-            endedAt = saved.last?.end
+            startedAt = log.sets.first?.start
+            endedAt = log.sets.last?.end
             phase = .summary
             message = saved.count == 1 ? "Recovered 1 set from your last workout."
                 : "Recovered \(saved.count) sets from your last workout."
@@ -239,16 +245,19 @@ final class LiveWorkout: ObservableObject {
                 guard !Task.isCancelled, let self, self.phase == .running else { return }
                 guard let last = self.log.sets.last?.end ?? self.startedAt, self.live.start == nil else { asked = false; continue }
                 let quiet = -last.timeIntervalSinceNow / 60
-                if quiet < Double(Self.quietMinutes) { asked = false }
-                if quiet >= Double(Self.quietMinutes) && !asked {
+                if quiet < Self.quietMinutes { asked = false }
+                if quiet >= Self.quietMinutes && !asked {
                     asked = true
-                    Alerts.shared.askToEnd(minutes: Self.quietMinutes)
+                    Alerts.shared.askToEnd(minutes: Int(Self.quietMinutes))
                     Taps.check.play()
                 }
-                if quiet >= Double(2 * Self.quietMinutes) {
+                if quiet >= 2 * Self.quietMinutes {
                     self.end(at: self.log.sets.last?.end)
-                    await self.save()
-                    self.message = "You stopped lifting, so the workout ended by itself."
+                    // Ending cancels this task, so save in another.
+                    Task {
+                        await self.save()
+                        if self.message == nil { self.message = "You stopped lifting, so the workout ended by itself." }
+                    }
                     return
                 }
             }
@@ -317,7 +326,7 @@ final class LiveWorkout: ObservableObject {
         if let last = stream?.finish() { add(last) }
         stopSensing()
         let run = health, end = endedAt!
-        Task { await run?.stop(at: end) }
+        stopping = Task { await run?.stop(at: end) }
     }
 
     /// Writes each set through the same CSV and phone sync used by Data Collection.
@@ -325,6 +334,7 @@ final class LiveWorkout: ObservableObject {
         guard phase == .summary, !saving else { return }
         saving = true
         defer { saving = false }
+        await stopping?.value
         do {
             for set in log.sets {
                 let recording = recorder.recording(for: set, heartRate: includeHeartRate)
@@ -353,7 +363,8 @@ final class LiveWorkout: ObservableObject {
 
     func discard() {
         log.sets.forEach { Drafts.remove($0.id) }
-        health?.discard()
+        let run = health, stopped = stopping
+        Task { await stopped?.value; run?.discard() }
         close()
     }
 
