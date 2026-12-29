@@ -5,6 +5,8 @@ same code path runs on the watch and in the command line replay.
 
 ## How it works
 
+For a plain-language version with drawings, see [how the watch recognizes your workout](../docs/how-it-works.md).
+
 | Step | Python | Watch |
 | --- | --- | --- |
 | Turn motion to a common wrist frame | `frames.py` | `WristFrame` |

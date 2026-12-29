@@ -1,0 +1,82 @@
+# How the watch recognizes your workout
+
+The watch measures how your wrist moves. A small neural network turns that motion
+into three answers, about six times a second:
+
+- Is a set happening?
+- Did a rep just finish?
+- Which exercise is it?
+
+Everything runs on the watch, with no internet connection.
+
+## A set of curls, as the model sees it
+
+![Wrist motion, the score for a set being under way, and ten rep spikes](curl-set.svg)
+
+This is a real recording of 10 bicep curls, with still seconds added before and after.
+The model counted all 10 and was 91% sure of "Bicep Curl". It is a best case, because
+this recording was also used in training. See [measured accuracy](../ml/README.md#accuracy)
+for results on people the model had never seen.
+
+## From motion to a logged set
+
+1. **Read the motion.** Acceleration and rotation, in three directions each, make six
+   signals. They are adjusted for which wrist you wear the watch on.
+2. **Spot the set.** When the "set happening" score stays high, a set opens. Reps from the
+   five seconds before that are recovered.
+3. **Count the reps.** The app picks the spikes that form the steadiest rhythm. A weak rep
+   on the beat still counts, and a bump between reps doesn't.
+4. **Name the exercise.** Evidence is averaged over the whole set, so one odd rep matters
+   less. The previous exercise gets a small boost, because people usually repeat it.
+5. **Close the set.** After about five quiet seconds the set is logged. If the name is less
+   than 80% certain, the watch logs its best guess with a **?** and asks you.
+
+A set normally needs four reps. Two or three count only when every rep is clear and the
+name is likely, or when they repeat the previous exercise.
+
+## Inside the network
+
+![The network's layers, from six motion signals to three answers](network.svg)
+
+Time runs left to right. The lines show which earlier moments feed the newest answer.
+
+- **Two input layers** compress the motion into about six moments a second, each
+  described by 160 numbers the network learned to compute.
+- **Ten blocks** each compare a moment with two earlier ones. The gap doubles from block to
+  block, so early blocks can catch quick changes and later ones the rhythm of several
+  reps. Together they reach back about 20 seconds.
+- **Three outputs** share all of that work, which keeps the network small.
+
+It has about 1.1 million learned numbers and only ever looks back, never ahead. It keeps
+earlier results instead of redoing all 20 seconds each time, which saves work. This
+design is called a temporal convolutional network.
+
+The drawing is simplified. Each dot stands for all 160 numbers at that moment, and the
+shortcuts that carry each block's input past it are left out.
+
+## How it learns
+
+**Before it reaches your watch**, the network is trained on labeled sets from public
+datasets and our own recordings. It knows 28 exercises, plus "Other".
+[The training guide](../ml/README.md) lists the sources and commands.
+
+**On your watch**, each name you confirm or correct saves a short summary of that set, up
+to six per exercise. New sets are compared with those summaries, so naming adapts to you.
+Guesses you never confirmed are not used, so mistakes can't reinforce themselves. The
+network itself changes only when it is retrained.
+
+## What it finds hard
+
+- **Lifts that keep the wrist still**, such as leg press. Add these by hand.
+- **Exercises that feel alike at the wrist**, such as similar cable movements.
+- **Very heavy sets.** Two or three reps are often missed, and singles nearly always.
+- **Exercises it never trained on**, until you have named them a few times.
+
+## Where the code is
+
+| Part | Training (Python) | Watch (Swift) |
+| --- | --- | --- |
+| Network | [`model.py`](../ml/src/seamless/model.py) | [`MotionNet.swift`](../watch-app/FitnessTracker/Watch/MotionNet.swift) |
+| Finding sets and counting reps | [`decode.py`](../ml/src/seamless/decode.py) | [`SetTracker.swift`](../watch-app/FitnessTracker/Watch/SetTracker.swift) |
+| Wrist adjustment, combining it all | [`frames.py`](../ml/src/seamless/frames.py) | [`WorkoutEngine.swift`](../watch-app/FitnessTracker/Watch/WorkoutEngine.swift) |
+| Learning from your corrections | | [`PersonalMemory.swift`](../watch-app/FitnessTracker/Watch/PersonalMemory.swift) |

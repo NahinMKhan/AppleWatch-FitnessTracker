@@ -9,7 +9,8 @@ Start a workout once and lift. The watch finds each set, names the exercise,
 counts reps and times rest, all offline. When it isn't sure of a name it logs its
 best guess with a **?** and asks. Workouts can be saved to Apple Health. The paired
 iPhone keeps a workout history, shows progress per exercise and exports the raw CSVs.
-No wrist sensor is right every time. See [measured accuracy](ml/README.md#accuracy).
+No wrist sensor is right every time. See [how it works](docs/how-it-works.md), with
+drawings, and [measured accuracy](ml/README.md#accuracy).
 
 ## Folder guide
 
