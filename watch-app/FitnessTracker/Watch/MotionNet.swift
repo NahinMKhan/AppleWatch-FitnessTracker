@@ -1,9 +1,11 @@
+import Accelerate
 import Foundation
 
 /// Runs the network from ml/src/seamless one 0.16 s frame at a time.
 /// Each layer keeps only the past inputs it needs, so the cost per second is
 /// constant however long the workout lasts. Weights are exported with batch
-/// normalization already folded in.
+/// normalization already folded in. Accelerate does the arithmetic, so debug
+/// builds keep up with the sensor too.
 final class MotionNet {
     struct Output {
         let active: Float        // probability that a set is under way
@@ -24,7 +26,7 @@ final class MotionNet {
     /// Causal convolution over a ring of past frames.
     private struct Layer {
         let input, output, kernel, stride, dilation: Int
-        let weights: [Float]     // output × kernel × input
+        let weights: [Float]     // kernel × output × input
         let bias: [Float]
         var ring: [Float]
         var head = 0
@@ -32,7 +34,16 @@ final class MotionNet {
 
         init(_ h: Header.Layer, weights: [Float], bias: [Float]) {
             input = h.input; output = h.output; kernel = h.kernel; stride = h.stride; dilation = h.dilation
-            self.weights = weights
+            // The file stores output × kernel × input. Keep one matrix per kernel position.
+            var matrices = [Float]()
+            matrices.reserveCapacity(weights.count)
+            for k in 0..<h.kernel {
+                for o in 0..<h.output {
+                    let row = (o * h.kernel + k) * h.input
+                    matrices += weights[row..<row + h.input]
+                }
+            }
+            self.weights = matrices
             self.bias = bias
             ring = Array(repeating: 0, count: h.input * ((h.kernel - 1) * h.dilation + 1))
         }
@@ -40,26 +51,22 @@ final class MotionNet {
         /// Returns nil while a strided layer waits for more input.
         mutating func push(_ x: [Float]) -> [Float]? {
             let length = (kernel - 1) * dilation + 1
-            for i in 0..<input { ring[head * input + i] = x[i] }
+            ring.replaceSubrange(head * input..<(head + 1) * input, with: x)
             let newest = head
             head = (head + 1) % length
             phase += 1
             guard phase == stride else { return nil }
             phase = 0
             var y = bias
+            var part = [Float](repeating: 0, count: output)
             ring.withUnsafeBufferPointer { r in
                 weights.withUnsafeBufferPointer { w in
-                    y.withUnsafeMutableBufferPointer { out in
-                        for k in 0..<kernel {
-                            let age = (kernel - 1 - k) * dilation
-                            let column = r.baseAddress! + ((newest - age + length) % length) * input
-                            for o in 0..<output {
-                                let row = w.baseAddress! + (o * kernel + k) * input
-                                var sum: Float = 0
-                                for i in 0..<input { sum += row[i] * column[i] }
-                                out[o] += sum
-                            }
-                        }
+                    for k in 0..<kernel {
+                        let age = (kernel - 1 - k) * dilation
+                        let column = r.baseAddress! + ((newest - age + length) % length) * input
+                        vDSP_mmul(w.baseAddress! + k * output * input, 1, column, 1, &part, 1,
+                                  vDSP_Length(output), 1, vDSP_Length(input))
+                        vDSP.add(y, part, result: &y)
                     }
                 }
             }
