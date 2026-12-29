@@ -19,19 +19,19 @@ struct WeightView: View {
     var body: some View {
         VStack(spacing: 14) {
             HStack(spacing: 2) {
-                adjustment("minus", amount: -0.5)
+                adjustment("minus", amount: -1)
                 Text(weight == 0 ? "Bodyweight" : "\(weight.formatted()) lb")
                     .font(.system(.title2, design: .rounded, weight: .medium))
                     .monospacedDigit()
                     .lineLimit(1)
                     .minimumScaleFactor(0.58)
                     .frame(maxWidth: .infinity)
-                adjustment("plus", amount: 0.5)
+                adjustment("plus", amount: 1)
             }
             .focusable()
             .focused($focused)
-            .digitalCrownRotation($entry, from: 0, through: maxWeight, by: 0.5,
-                                  sensitivity: .high, isContinuous: false, isHapticFeedbackEnabled: true)
+            .digitalCrownRotation($entry, from: 0, through: maxWeight, by: 2.5,
+                                  sensitivity: .medium, isContinuous: false, isHapticFeedbackEnabled: true)
             .onAppear { focused = true }
 
             ActionButton(title: startAfter ? "Start set" : "Done", icon: startAfter ? "play.fill" : "checkmark") {
@@ -61,6 +61,8 @@ struct WorkoutView: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage("heartRate") private var heartRate = false
     @AppStorage("restTarget") private var restTarget = 90
+    @AppStorage("repTaps") private var repTaps = false
+    @AppStorage("saveToHealth") private var saveToHealth = true
     @State private var newParticipant: UUID?
     @State private var custom = ""
     @State private var feedback = ""
@@ -70,6 +72,19 @@ struct WorkoutView: View {
     var body: some View {
         List {
             Group {
+                Section("Alerts") {
+                    Picker("Rest over after", selection: $restTarget) {
+                        Text("Off").tag(0)
+                        ForEach([45, 60, 90, 120, 180, 240], id: \.self) { Text("\($0) s").tag($0) }
+                    }
+                    Toggle("Tap every rep", isOn: $repTaps)
+                    Text("One strong tap: set logged. Two: check the name. Three: rest is over.")
+                        .font(.caption2).foregroundStyle(.secondary)
+                }
+                Section("Apple Health") {
+                    Toggle("Save workouts", isOn: $saveToHealth)
+                    Text("Counts toward your Fitness rings.").font(.caption2).foregroundStyle(.secondary)
+                }
                 Section("Session · \(recorder.workout.id.uuidString.prefix(6))") {
                     if let end = recorder.workout.lastEnd {
                         HStack {
@@ -115,13 +130,7 @@ struct WorkoutView: View {
                             }
                     }
                 }
-                Section("Rest alert") {
-                    Picker("Tap after", selection: $restTarget) {
-                        Text("Off").tag(0)
-                        ForEach([45, 60, 90, 120, 180, 240], id: \.self) { Text("\($0) s").tag($0) }
-                    }
-                }
-                Section("Sensors") {
+                Section("Data Collection") {
                     Button {
                         if heartRate {
                             heartRate = false
@@ -134,10 +143,10 @@ struct WorkoutView: View {
                             }
                         }
                     } label: {
-                        LabeledContent("Heart rate", value: heartRate ? "On" : "Off")
+                        LabeledContent("Heart rate in CSV", value: heartRate ? "On" : "Off")
                     }
                     .disabled(!HKHealthStore.isHealthDataAvailable())
-                    Text("Include available heart rate readings in CSVs sent to your iPhone.")
+                    Text("Adds heart rate readings to exported files. Turns off rep taps, which disturb the sensor.")
                         .font(.caption2).foregroundStyle(.secondary)
                 }
                 Section("iPhone sync") {

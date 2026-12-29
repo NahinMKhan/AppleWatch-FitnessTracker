@@ -32,6 +32,7 @@ struct DetectedSet: Codable {
     let start, end: Double          // system uptime
     let repTimes: [Double]
     let guesses: [Guess]            // most likely first
+    let evidence: [Double]          // the network's own score for each name
     let features: [Float]
     let samples: [Sample]
 }
@@ -45,7 +46,7 @@ final class WorkoutEngine {
         var start: Double?
     }
 
-    /// Below this the watch asks. On a lifter the model never saw, names above
+    /// Below this the name is shown as a guess. On a lifter the model never saw, names above
     /// it were right about 94% of the time once it had learned from corrections.
     static let nameThreshold = 0.8
     /// Frames of one set are not independent, so evidence is averaged first.
@@ -111,8 +112,11 @@ final class WorkoutEngine {
     }
 
     private func rank(_ set: SetTracker.Open) -> [Guess] {
-        memory.rank(score: set.score.map { $0 / max(1e-6, set.weight) * Self.certainty }, features: normalized(set),
-                    names: net.names, previous: previous)
+        memory.rank(score: evidence(set), features: normalized(set), names: net.names, previous: previous)
+    }
+
+    private func evidence(_ set: SetTracker.Open) -> [Double] {
+        set.score.map { $0 / max(1e-6, set.weight) * Self.certainty }
     }
 
     private func normalized(_ set: SetTracker.Open) -> [Float] {
@@ -122,6 +126,7 @@ final class WorkoutEngine {
     private func finish(_ set: SetTracker.Open) -> DetectedSet {
         let start = time(set.start), end = time(tracker.end)
         return DetectedSet(start: start, end: end, repTimes: set.reps.map(time), guesses: rank(set),
+                           evidence: evidence(set),
                            features: normalized(set),
                            samples: samples.filter { $0.uptime >= start && $0.uptime <= end })
     }

@@ -1,0 +1,89 @@
+// iPhone history, corrections and exports. From the repo root:
+// A=watch-app/FitnessTracker
+// swiftc $A/Exercises.swift $A/Phone/History.swift $A/Watch/Recording.swift watch-app/Tests/History/main.swift -o /tmp/history-test
+import Foundation
+
+let day = 86_400.0, base = Date(timeIntervalSince1970: 1_790_000_000)
+func recording(_ exercise: String, _ weight: Double?, _ reps: Int, at date: Date, workout: Workout,
+               confirmed: Bool = true, byHand: Bool = false) -> Recording {
+    var r = Recording(workout: workout, exercise: exercise, load: Load(weight: weight ?? 0), includeHeartRate: false, start: date, uptime: 0)
+    if weight == nil { r.load = nil }
+    r.end = date.addingTimeInterval(30)
+    r.autoDetected = true
+    r.addedByHand = byHand
+    r.labelConfirmed = confirmed
+    r.trigger = "auto"
+    r.review.reps = reps
+    if !byHand { r.samples = (0..<3).map { Sample(uptime: Double($0) / 50, values: (0..<13).map(Double.init)) } }
+    return r
+}
+
+// A recording written by the watch is read back exactly.
+let monday = Workout()
+let curl = recording("Bicep Curl", 30, 10, at: base, workout: monday)
+let entry = SetEntry(csv: curl.csv(pulses: []))!
+precondition(entry.id == curl.id && entry.exercise == "Bicep Curl" && entry.reps == 10 && entry.weight == 30 && entry.checked)
+precondition(abs(entry.start.timeIntervalSince(base)) < 0.01 && entry.end.timeIntervalSince(entry.start) == 30)
+precondition(SetEntry(csv: recording("Lat Rows", nil, 8, at: base, workout: monday, confirmed: false).csv(pulses: []))!.weight == nil)
+precondition(!SetEntry(csv: recording("Lat Rows", nil, 8, at: base, workout: monday, confirmed: false).csv(pulses: []))!.checked)
+// Sets added by hand have no motion but still arrive with their details.
+let leg = recording("Leg Press", 270, 12, at: base.addingTimeInterval(600), workout: monday, byHand: true)
+precondition(SetEntry(csv: leg.csv(pulses: []))!.volume == 270 * 12)
+precondition(leg.csv(pulses: []).contains(",manual,"))
+// Rest and walking are not sets.
+var walk = Recording(workout: monday, exercise: "Walking", load: nil, includeHeartRate: false)
+walk.samples = curl.samples
+precondition(SetEntry(csv: walk.csv(pulses: [])) == nil && SetEntry(csv: "label\n") == nil && SetEntry(csv: "") == nil)
+
+// Motion survives the trip through a file.
+let back = Recording.samples(csv: curl.csv(pulses: []))
+precondition(back.count == 3 && back[2].values == curl.samples[2].values && Recording.samples(csv: "x,y\n1,2").isEmpty)
+
+// A correction changes the details on every row and nothing else.
+var fixed = entry
+fixed.exercise = "Skull Crushers"; fixed.reps = 9; fixed.weight = 32.5; fixed.edited = true
+let raw = curl.csv(pulses: []), corrected = fixed.corrected(csv: raw)
+precondition(entry.corrected(csv: raw) == raw)
+let again = SetEntry(csv: corrected)!
+precondition(again.exercise == "Skull Crushers" && again.reps == 9 && again.weight == 32.5 && again.id == entry.id)
+precondition(corrected.split(separator: "\n").count == raw.split(separator: "\n").count)
+precondition(Recording.samples(csv: corrected).map(\.values) == curl.samples.map(\.values))
+precondition(corrected.split(separator: "\n").dropFirst().allSatisfy { $0.hasPrefix("Skull Crushers,") })
+print("Recording and export checks passed")
+
+// History: duplicates, corrections and removals.
+var history = History()
+history.add(entry)
+history.update(fixed)
+history.add(entry)
+precondition(history.entries[entry.id]!.exercise == "Skull Crushers" && history.entries[entry.id]!.edited)
+history.remove(entry.id)
+history.add(entry)
+precondition(history.entries.isEmpty && history.knows(entry.id))
+let copy = try JSONDecoder().decode(History.self, from: JSONEncoder().encode(history))
+precondition(copy == history)
+
+// Workouts: same session, split after a long gap, newest first, one person at a time.
+func set(_ name: String, _ pounds: Double, _ reps: Int, _ time: Double, session: String, person: String = "a") -> SetEntry {
+    SetEntry(session: session, person: person, exercise: name, reps: reps, weight: pounds,
+             start: base.addingTimeInterval(time), end: base.addingTimeInterval(time + 30))
+}
+var log = History()
+for s in [set("Squats", 135, 8, 0, session: "1"), set("Squats", 155, 5, 300, session: "1"), set("Lunges", 0, 12, 600, session: "1"),
+          set("Squats", 165, 5, 2 * day, session: "1"), set("Squats", 145, 5, 9 * day, session: "2"),
+          set("Squats", 400, 5, 9 * day, session: "2", person: "b")] { log.add(s) }
+let mine = log.workouts(person: "a")
+precondition(mine.map(\.sets.count) == [1, 1, 3] && log.workouts().count == 4 && log.people == ["a", "b"])
+precondition(mine[2].exercises.map(\.name) == ["Squats", "Lunges"] && mine[2].minutes == 10)
+precondition(mine[2].volume == 135 * 8 + 155 * 5)
+let progress = History.progress(of: "Squats", in: mine)
+precondition(progress.map(\.weight) == [155, 165, 145] && progress[0].reps == 8)
+precondition(History.best(of: "Squats", before: mine[0].start, in: mine) == 165)
+precondition(History.best(of: "Squats", before: mine[2].start, in: mine) == nil)
+precondition(History.progress(of: "Dips", in: mine).isEmpty)
+let kilos = SetEntry(session: "", exercise: "Squats", reps: 1, weight: 100, unit: "kg", start: base, end: base)
+precondition(abs(kilos.pounds! - 220.46) < 0.01)
+precondition(Exercises.valid("Hammer Curl 2") && !Exercises.valid("a,b") && !Exercises.valid("1st") && !Exercises.valid(""))
+precondition(Set(Exercises.all).count == Exercises.all.count && Exercises.all.allSatisfy(Exercises.valid))
+precondition(Exercises.bodyweight.isSubset(of: Exercises.all))
+print("History, workout and progress checks passed")

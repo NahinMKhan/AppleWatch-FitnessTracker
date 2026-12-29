@@ -1,23 +1,7 @@
 import Combine
-import CoreMotion
 import Foundation
 import HealthKit
 import WatchKit
-
-/// One set as the person sees it. Editable until the workout is saved.
-struct LoggedSet: Identifiable, Codable {
-    var id = UUID()
-    let detected: DetectedSet
-    let start, end: Date
-    var exercise: String?
-    var reps: Int
-    var load: Load?
-    /// True once the person has checked or changed the name.
-    var confirmed = false
-
-    var choices: [String] { detected.guesses.prefix(3).map(\.name).filter { $0 != "Other" } }
-    var unsure: Bool { exercise == nil }
-}
 
 extension WristFrame {
     /// Core Motion's axes follow the case, so read how the watch is worn.
@@ -30,218 +14,312 @@ extension WristFrame {
 /// Start once, lift, end once. Sets, names, repetitions and rest are found
 /// from motion. Nothing on this path needs the phone or a network.
 @MainActor
-final class LiveWorkout: NSObject, ObservableObject {
+final class LiveWorkout: ObservableObject {
     enum Phase { case idle, starting, running, summary }
+
+    static let shared = LiveWorkout(recorder: .shared)
+    /// Without a set for this long, ask. After as long again, end on its own.
+    private static let quietMinutes = 15
 
     @Published private(set) var phase = Phase.idle
     @Published private(set) var live = WorkoutEngine.Live()
     @Published private(set) var liveStart: Date?
     @Published private(set) var restStart: Date?
     @Published private(set) var startedAt: Date?
+    @Published private(set) var endedAt: Date?
     @Published private(set) var saving = false
-    @Published var sets: [LoggedSet] = []
+    @Published private(set) var log = SetLog()
+    @Published private(set) var health: HealthSession?
     @Published var message: String?
 
     private let recorder: MotionRecorder
-    private let manager = CMMotionManager()
-    private let health = HKHealthStore()
-    private var session: HKWorkoutSession?
+    private let source = MotionSource()
+    private let store = HKHealthStore()
     private var stream: MotionStream?
     private var restAlert: Task<Void, Never>?
+    private var watchdog: Task<Void, Never>?
     private var includeHeartRate = false
     private var attempt = UUID()
-    private let queue: OperationQueue = {
-        let q = OperationQueue()
-        q.maxConcurrentOperationCount = 1
-        q.qualityOfService = .userInitiated
-        return q
-    }()
 
-    init(recorder: MotionRecorder) {
+    private var defaults: UserDefaults { .standard }
+    private var saveToHealth: Bool { defaults.object(forKey: "saveToHealth") as? Bool ?? true }
+    private var repTaps: Bool { defaults.bool(forKey: "repTaps") }
+    var restTarget: Int { defaults.object(forKey: "restTarget") as? Int ?? 90 }
+
+    private init(recorder: MotionRecorder) {
         self.recorder = recorder
-        super.init()
         // A crash or empty battery must not lose finished sets.
         let saved = Drafts.load()
         if !saved.isEmpty {
-            sets = saved
+            log = SetLog(saved)
+            startedAt = saved.first?.start
+            endedAt = saved.last?.end
             phase = .summary
-            message = "Recovered \(saved.count) sets from your last workout."
+            message = saved.count == 1 ? "Recovered 1 set from your last workout."
+                : "Recovered \(saved.count) sets from your last workout."
         }
+        Alerts.shared.onAnswer = { [weak self] in self?.rename($0, to: $1) }
+        Alerts.shared.onEnd = { [weak self] in self?.end() }
     }
 
     // MARK: Workout
 
     func start(heartRate: Bool) {
         guard phase == .idle else { return }
-        guard manager.isDeviceMotionAvailable else {
+        guard source.isAvailable else {
             message = "Motion is unavailable. The workout did not start."
             return
         }
-        guard let net = MotionNet.bundled() else {
-            message = "The exercise model is missing. Use Data Collection."
-            return
-        }
+        guard prepareStream() else { return }
         phase = .starting
         includeHeartRate = heartRate
         let id = UUID()
         attempt = id
-        recorder.memory = recorder.memory.matching(net.id)
-        stream = MotionStream(WorkoutEngine(net: net, frame: .current, memory: recorder.memory))
         Task {
             do {
-                let type = HKObjectType.workoutType()
-                try await health.requestAuthorization(toShare: [type], read: [])
+                let allowed = try await HealthSession.authorize(store, saving: saveToHealth)
                 guard attempt == id, phase == .starting else { return }
-                guard health.authorizationStatus(for: type) == .sharingAuthorized else {
+                guard allowed else {
                     fail("Allow Workouts for FitnessTracker in Health settings to track with your wrist down.")
                     return
                 }
-                let config = HKWorkoutConfiguration()
-                config.activityType = .traditionalStrengthTraining
-                config.locationType = .indoor
-                let run = try HKWorkoutSession(healthStore: health, configuration: config)
-                run.delegate = self
-                session = run
-                run.startActivity(with: Date())
+                await Alerts.shared.authorize()
+                guard attempt == id, phase == .starting else { return }
+                let run = try HealthSession(store: store, saving: saveToHealth)
+                adopt(run)
+                run.start()
             } catch {
                 if attempt == id { fail(error.localizedDescription) }
             }
         }
     }
 
+    /// The system calls this when the app crashed during a workout and was reopened.
+    func recover() {
+        store.recoverActiveWorkoutSession { session, _ in
+            guard let session else { return }
+            Task { @MainActor in
+                guard self.phase == .idle || self.phase == .summary, self.health == nil, self.prepareStream() else { return }
+                self.message = nil
+                self.phase = .starting
+                self.adopt(HealthSession(store: self.store, recovered: session, saving: self.saveToHealth))
+                self.beginMotion(resuming: true)
+            }
+        }
+    }
+
+    private func prepareStream() -> Bool {
+        guard let net = MotionNet.bundled() else {
+            message = "The exercise model is missing. Use Data Collection."
+            return false
+        }
+        recorder.memory = recorder.memory.matching(net.id)
+        stream = MotionStream(WorkoutEngine(net: net, frame: .current, memory: recorder.memory), names: net.names)
+        return true
+    }
+
+    private func adopt(_ run: HealthSession) {
+        health = run
+        run.onEvent = { [weak self, weak run] event in
+            guard let self, let run, self.health === run else { return }
+            switch event {
+            case .running:
+                self.beginMotion(resuming: false)
+            case .ended:
+                // Another app took over the workout. Keep every set found so far.
+                if self.phase == .running {
+                    self.end()
+                    self.message = "Another workout started, so this one ended. Your sets are here."
+                } else {
+                    self.cancelStart()
+                }
+            case .failed(let reason):
+                if self.phase == .running { self.end() } else { self.cancelStart() }
+                self.message = reason
+            }
+        }
+    }
+
     private func fail(_ reason: String) {
-        teardown()
-        phase = .idle
+        cancelStart()
         message = reason
     }
 
     func cancelStart() {
         guard phase == .starting else { return }
-        teardown()
+        stopSensing()
+        let run = health
+        health = nil
+        Task { await run?.stop(at: Date()); run?.discard() }
         phase = .idle
     }
 
-    private func teardown() {
+    private func stopSensing() {
         attempt = UUID()
-        manager.stopDeviceMotionUpdates()
+        source.stop()
         restAlert?.cancel()
-        session?.delegate = nil
-        session?.end()
-        session = nil
+        watchdog?.cancel()
+        Alerts.shared.clear()
         stream = nil
         live = .init()
         liveStart = nil
         restStart = nil
     }
 
-    private func beginMotion() {
+    private func beginMotion(resuming: Bool) {
         guard phase == .starting, let stream else { return }
         phase = .running
-        startedAt = Date()
-        sets = []
-        manager.deviceMotionUpdateInterval = 1.0 / 50
-        manager.startDeviceMotionUpdates(to: queue) { @Sendable [weak self] motion, error in
-            guard let motion else {
-                if let error { Task { @MainActor in self?.message = error.localizedDescription } }
-                return
-            }
-            let a = motion.userAcceleration, g = motion.rotationRate, v = motion.gravity
-            let q = motion.attitude.quaternion
-            let sample = Sample(uptime: motion.timestamp, values: [
-                a.x, a.y, a.z, g.x, g.y, g.z, v.x, v.y, v.z, q.x, q.y, q.z, q.w
-            ])
+        endedAt = nil
+        if resuming {
+            startedAt = health?.startDate ?? log.sets.first?.start ?? Date()
+        } else {
+            startedAt = Date()
+            log = SetLog()
+            recorder.newWorkout(for: recorder.workout.participant)
+        }
+        source.start({ [weak self] sample in
             guard let (live, done) = stream.add(sample) else { return }
             Task { @MainActor in self?.update(live, done) }
-        }
+        }, failed: { [weak self] reason in
+            Task { @MainActor in self?.message = reason }
+        })
+        watchForQuiet()
     }
 
     private func update(_ new: WorkoutEngine.Live, _ done: DetectedSet?) {
         guard phase == .running else { return }
-        // Haptics disturb the pulse sensor, so stay quiet while it is recorded.
-        if new.reps > live.reps && !includeHeartRate { WKInterfaceDevice.current().play(.click) }
+        // Haptics disturb the pulse sensor, so stay quiet while it is recorded for the CSV.
+        if repTaps, new.reps > live.reps, !includeHeartRate { Taps.rep() }
         if live != new { live = new }
         let start = new.start.map(date)
         if (start == nil) != (liveStart == nil) { liveStart = start }
         if start != nil { restAlert?.cancel(); restStart = nil }
-        if let done { log(done) }
+        if let done { add(done) }
     }
 
     private func date(_ uptime: Double) -> Date {
         Date(timeIntervalSinceNow: uptime - ProcessInfo.processInfo.systemUptime)
     }
 
-    private func log(_ found: DetectedSet) {
-        let best = found.guesses.first
-        let name = best.flatMap { $0.probability >= WorkoutEngine.nameThreshold && $0.name != "Other" ? $0.name : nil }
-        let set = LoggedSet(detected: found, start: date(found.start), end: date(found.end), exercise: name,
-                            reps: found.repTimes.count, load: name.flatMap(load(for:)))
-        sets.append(set)
-        Drafts.store(set)
-        stream?.previous = name ?? stream?.previous
-        restStart = set.end
-        if !includeHeartRate { WKInterfaceDevice.current().play(.success) }
-        scheduleRestAlert(from: set.end)
+    private func add(_ found: DetectedSet) {
+        let set = LoggedSet(found: found, start: date(found.start), end: date(found.end))
+        log.add(set, earlier: recorder.load(for: set.exercise))
+        store(set.id)
+        stream?.previous = set.sure ? set.exercise : stream?.previous
+        beginRest(from: set.end)
+        guard phase == .running else { return }
+        if set.needsCheck {
+            Taps.check.play()
+            Alerts.shared.ask(about: set)
+        } else {
+            Alerts.shared.clear()
+            Taps.logged.play()
+        }
     }
 
-    private func scheduleRestAlert(from end: Date) {
+    private func beginRest(from end: Date) {
+        restStart = end
         restAlert?.cancel()
-        let target = UserDefaults.standard.object(forKey: "restTarget") as? Int ?? 90
+        let target = restTarget
         guard target > 0 else { return }
         // The workout session keeps the app running, so a plain timer is enough.
         restAlert = Task { [weak self] in
             try? await Task.sleep(for: .seconds(max(0, Double(target) + end.timeIntervalSinceNow)))
             guard !Task.isCancelled, let self, self.restStart != nil else { return }
-            WKInterfaceDevice.current().play(.notification)
+            Taps.restOver.play()
+        }
+    }
+
+    /// Forgetting to end a workout should not drain the battery or spoil its length.
+    private func watchForQuiet() {
+        watchdog = Task { [weak self] in
+            var asked = false
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(30))
+                guard !Task.isCancelled, let self, self.phase == .running else { return }
+                guard let last = self.log.sets.last?.end ?? self.startedAt, self.live.start == nil else { asked = false; continue }
+                let quiet = -last.timeIntervalSinceNow / 60
+                if quiet < Double(Self.quietMinutes) { asked = false }
+                if quiet >= Double(Self.quietMinutes) && !asked {
+                    asked = true
+                    Alerts.shared.askToEnd(minutes: Self.quietMinutes)
+                    Taps.check.play()
+                }
+                if quiet >= Double(2 * Self.quietMinutes) {
+                    self.end(at: self.log.sets.last?.end)
+                    await self.save()
+                    self.message = "You stopped lifting, so the workout ended by itself."
+                    return
+                }
+            }
         }
     }
 
     // MARK: Corrections
 
-    /// The weight used last in this workout, otherwise the last one ever.
-    func load(for exercise: String) -> Load? {
-        sets.last { $0.exercise == exercise && $0.load != nil }?.load ?? recorder.load(for: exercise)
-    }
+    private func store(_ id: UUID) { if let set = log[id] { Drafts.store(set) } }
 
     func rename(_ id: UUID, to name: String) {
-        guard let i = sets.firstIndex(where: { $0.id == id }) else { return }
-        sets[i].exercise = name
-        sets[i].confirmed = true
-        sets[i].load = load(for: name)
-        recorder.memory.forget(features: sets[i].detected.features)
-        recorder.memory.learn(name, features: sets[i].detected.features)
-        stream?.memory = recorder.memory
-        if i == sets.count - 1 { stream?.previous = name }
-        Drafts.store(sets[i])
+        guard let set = log[id] else { return }
+        log.rename(id, to: name, earlier: recorder.load(for: name))
+        store(id)
+        if !set.detected.features.isEmpty {
+            recorder.memory.forget(features: set.detected.features)
+            recorder.memory.learn(name, features: set.detected.features)
+            stream?.memory = recorder.memory
+            // The same answer may settle other sets.
+            if let names = stream?.names ?? MotionNet.bundled()?.names {
+                log.recheck(memory: recorder.memory, names: names) { [recorder] in recorder.load(for: $0) }.forEach(store)
+            }
+        }
+        if id == log.sets.last?.id {
+            stream?.previous = name
+            Alerts.shared.clear()
+        }
     }
 
+    func confirm(_ id: UUID) { if let set = log[id] { rename(id, to: set.exercise) } }
+
     func setLoad(_ load: Load, for id: UUID) {
-        guard let i = sets.firstIndex(where: { $0.id == id }), let name = sets[i].exercise else { return }
-        sets[i].load = load
-        Drafts.store(sets[i])
-        recorder.remember(load, for: name)
+        log.setLoad(load, for: id).forEach(store)
+        if let name = log[id]?.exercise { recorder.remember(load, for: name) }
     }
 
     func setReps(_ reps: Int, for id: UUID) {
-        guard let i = sets.firstIndex(where: { $0.id == id }) else { return }
-        sets[i].reps = reps
-        Drafts.store(sets[i])
+        log.setReps(reps, for: id)
+        store(id)
     }
 
     func remove(_ id: UUID) {
-        if let set = sets.first(where: { $0.id == id }) { recorder.memory.forget(features: set.detected.features) }
-        sets.removeAll { $0.id == id }
+        if let set = log[id] { recorder.memory.forget(features: set.detected.features) }
+        log.remove(id)
         Drafts.remove(id)
         stream?.memory = recorder.memory
+        Alerts.shared.clear()
+    }
+
+    /// For exercises that keep the wrist still. Repeats the last one added this way.
+    func addByHand() -> UUID {
+        let last = log.sets.last(where: \.byHand)
+        let name = last?.exercise ?? Exercises.byHand[0]
+        let set = LoggedSet(byHand: name, reps: last?.reps ?? 10, load: last?.load ?? recorder.load(for: name), at: endedAt ?? Date())
+        log.add(set, earlier: nil)
+        store(set.id)
+        if phase == .running { beginRest(from: set.end) }
+        return set.id
     }
 
     // MARK: Finish
 
-    func end() {
+    func end(at date: Date? = nil) {
         guard phase == .running else { return }
-        manager.stopDeviceMotionUpdates()
-        if let last = stream?.finish() { log(last) }
-        teardown()
+        source.stop()
         phase = .summary
+        endedAt = date ?? Date()
+        if let last = stream?.finish() { add(last) }
+        stopSensing()
+        let run = health, end = endedAt!
+        Task { await run?.stop(at: end) }
     }
 
     /// Writes each set through the same CSV and phone sync used by Data Collection.
@@ -250,7 +328,7 @@ final class LiveWorkout: NSObject, ObservableObject {
         saving = true
         defer { saving = false }
         do {
-            for set in sets where set.exercise != nil {
+            for set in log.sets {
                 let recording = recorder.recording(for: set, heartRate: includeHeartRate)
                 let pulses = await HeartRate.samples(for: recording)
                 try await Task.detached {
@@ -259,26 +337,33 @@ final class LiveWorkout: NSObject, ObservableObject {
                     RecordingFiles.excludeFromBackup(url)
                 }.value
                 recorder.finishLive(recording)
-                sets.removeAll { $0.id == set.id }
+                log.remove(set.id)
                 Drafts.remove(set.id)
             }
-            discardDrafts()
-            startedAt = nil
-            phase = .idle
+            if let run = health {
+                // Nothing lifted means nothing worth a workout in Health.
+                if recorder.workout.lastEnd == nil { run.discard() } else if await !run.save() {
+                    message = "Your sets are saved, but Apple Health didn't accept the workout."
+                }
+            }
+            close()
             RecordingSync.shared.sendPending()
         } catch {
             message = "Could not save every set. Try again. \(error.localizedDescription)"
         }
     }
 
-    private func discardDrafts() {
-        sets.forEach { Drafts.remove($0.id) }
-        sets = []
+    func discard() {
+        log.sets.forEach { Drafts.remove($0.id) }
+        health?.discard()
+        close()
     }
 
-    func discard() {
-        discardDrafts()
+    private func close() {
+        log = SetLog()
+        health = nil
         startedAt = nil
+        endedAt = nil
         phase = .idle
     }
 }
@@ -301,17 +386,20 @@ private enum Drafts {
     static func load() -> [LoggedSet] {
         let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
         return files.compactMap { try? JSONDecoder().decode(LoggedSet.self, from: Data(contentsOf: $0)) }
-            .sorted { $0.start < $1.start }
     }
 }
 
 /// Owns the engine on the sensor queue. The lock covers edits from the UI.
 private final class MotionStream: @unchecked Sendable {
+    let names: [String]
     private let lock = NSLock()
     private let engine: WorkoutEngine
     private var last = WorkoutEngine.Live()
 
-    init(_ engine: WorkoutEngine) { self.engine = engine }
+    init(_ engine: WorkoutEngine, names: [String]) {
+        self.engine = engine
+        self.names = names
+    }
 
     var memory: PersonalMemory {
         get { lock.withLock { engine.memory } }
@@ -334,33 +422,4 @@ private final class MotionStream: @unchecked Sendable {
     }
 
     func finish() -> DetectedSet? { lock.withLock { engine.finish() } }
-}
-
-extension LiveWorkout: HKWorkoutSessionDelegate {
-    nonisolated func workoutSession(_ workoutSession: HKWorkoutSession, didChangeTo toState: HKWorkoutSessionState,
-                                    from fromState: HKWorkoutSessionState, date: Date) {
-        Task { @MainActor in
-            guard self.session === workoutSession else { return }
-            switch toState {
-            case .running: self.beginMotion()
-            case .ended, .stopped:
-                // Another app took over the workout. Keep every set found so far.
-                if self.phase == .running {
-                    self.end()
-                    self.message = "Another workout started, so this one ended. Your sets are here."
-                } else {
-                    self.cancelStart()
-                }
-            default: break
-            }
-        }
-    }
-
-    nonisolated func workoutSession(_ workoutSession: HKWorkoutSession, didFailWithError error: Error) {
-        Task { @MainActor in
-            guard self.session === workoutSession else { return }
-            if self.phase == .running { self.end() } else { self.cancelStart() }
-            self.message = error.localizedDescription
-        }
-    }
 }

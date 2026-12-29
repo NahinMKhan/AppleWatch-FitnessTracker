@@ -4,5 +4,5 @@
     <key>WKBackgroundModes</key>
     <array><string>workout-processing</string></array>
     <key>NSHealthUpdateUsageDescription</key>
-    <string>Run a workout session during each set to keep recording wrist motion when the display sleeps. No workout is saved to Health.</string>
+    <string>Track your sets when the display sleeps, and save finished workouts so they count toward your Fitness rings.</string>
 </dict></plist>

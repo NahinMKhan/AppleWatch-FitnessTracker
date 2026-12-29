@@ -1,10 +1,21 @@
 import SwiftUI
 import WatchConnectivity
+import WatchKit
 import Combine
+
+/// Picks a workout back up if the app was closed in the middle of one.
+final class WatchDelegate: NSObject, WKApplicationDelegate {
+    func handleActiveWorkoutRecovery() { Task { @MainActor in LiveWorkout.shared.recover() } }
+}
 
 @main
 struct FitnessWatchApp: App {
-    init() { RecordingSync.shared.activate() }
+    @WKApplicationDelegateAdaptor private var delegate: WatchDelegate
+
+    init() {
+        Alerts.shared.activate()
+        RecordingSync.shared.activate()
+    }
 
     var body: some Scene {
         WindowGroup {

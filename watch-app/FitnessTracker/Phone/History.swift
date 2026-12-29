@@ -1,0 +1,157 @@
+import Foundation
+
+/// One finished set. Raw motion stays in the CSV with the same id.
+struct SetEntry: Codable, Identifiable, Equatable {
+    var id = UUID()
+    var session: String
+    var person = ""
+    var exercise: String
+    var reps: Int?
+    var weight: Double?             // 0 is bodyweight, nil is not entered
+    var unit = "lb"
+    var start: Date
+    var end: Date
+    var note = ""
+    var checked = true              // false while the name is the watch's guess
+    var edited = false
+
+    var pounds: Double? {
+        weight.map { unit == "kg" ? Measurement(value: $0, unit: UnitMass.kilograms).converted(to: .pounds).value : $0 }
+    }
+
+    var weightText: String {
+        guard let weight else { return "No weight" }
+        return weight == 0 ? "Bodyweight" : "\(weight.formatted()) \(unit)"
+    }
+
+    var volume: Double { (pounds ?? 0) * Double(reps ?? 0) }
+}
+
+extension SetEntry {
+    /// Reads the first row of an exported recording. Nil for rest, walking and unfinished files.
+    init?(csv head: String) {
+        let lines = head.split(separator: "\n")
+        guard lines.count > 1 else { return nil }
+        var f = [String: String]()
+        for (key, value) in zip(lines[0].split(separator: ","), lines[1].split(separator: ",", omittingEmptySubsequences: false)) {
+            f[String(key)] = String(value)
+        }
+        let format = ISO8601DateFormatter()
+        format.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        guard let id = f["set_id"].flatMap(UUID.init), let name = f["label"], !name.isEmpty,
+              let number = f["set_number"], !number.isEmpty,
+              let start = f["start_utc"].flatMap(format.date(from:)) else { return nil }
+        self.init(id: id, session: f["session_id"] ?? "", person: f["participant_id"] ?? "", exercise: name,
+                  reps: f["completed_reps"].flatMap(Int.init), weight: f["weight"].flatMap(Double.init),
+                  unit: f["unit"].flatMap { $0.isEmpty ? nil : $0 } ?? "lb", start: start,
+                  end: f["end_utc"].flatMap(format.date(from:)) ?? start, checked: f["label_confirmed"] != "0")
+        var notes: [String] = []
+        if let rir = f["reported_rir"], !rir.isEmpty { notes.append("RIR \(rir)") }
+        if let end = f["end_trigger"], !["manual", "auto", ""].contains(end) { notes.append("Interrupted") }
+        note = notes.joined(separator: " · ")
+    }
+
+    /// The recording with this entry's corrections, so exports match what the app shows.
+    func corrected(csv: String) -> String {
+        guard edited else { return csv }
+        let lines = csv.split(separator: "\n", omittingEmptySubsequences: false)
+        guard let header = lines.first?.split(separator: ",") else { return csv }
+        let new = ["label": exercise, "completed_reps": reps.map(String.init) ?? "", "weight": weight.map { "\($0)" } ?? "",
+                   "unit": weight == nil ? "" : unit, "label_confirmed": checked ? "1" : "0"]
+        let columns = header.enumerated().compactMap { i, name in new[String(name)].map { (i, $0) } }
+        return ([lines[0]] + lines.dropFirst().map { line in
+            var cells = line.split(separator: ",", omittingEmptySubsequences: false)
+            guard cells.count == header.count else { return line }
+            for (i, value) in columns { cells[i] = Substring(value) }
+            return Substring(cells.joined(separator: ","))
+        }).joined(separator: "\n")
+    }
+}
+
+/// The sets of one visit to the gym.
+struct WorkoutEntry: Identifiable, Equatable {
+    let sets: [SetEntry]            // oldest first, never empty
+    var id: UUID { sets[0].id }
+    var start: Date { sets[0].start }
+    var end: Date { sets.map(\.end).max()! }
+    var minutes: Int { max(1, Int(end.timeIntervalSince(start) / 60)) }
+    var volume: Double { sets.reduce(0) { $0 + $1.volume } }
+    var unchecked: Int { sets.filter { !$0.checked }.count }
+
+    var exercises: [(name: String, sets: [SetEntry])] {
+        var order: [String] = []
+        for set in sets where !order.contains(set.exercise) { order.append(set.exercise) }
+        return order.map { name in (name, sets.filter { $0.exercise == name }) }
+    }
+}
+
+/// How one exercise went in one workout.
+struct ProgressPoint: Identifiable, Equatable {
+    let date: Date
+    let weight: Double              // heaviest set, in pounds
+    let reps: Int                   // most repetitions in one set
+    let volume: Double
+    var id: Date { date }
+}
+
+/// Everything the iPhone knows, free of UI and files so tests can cover it.
+struct History: Codable, Equatable {
+    private(set) var entries: [UUID: SetEntry] = [:]
+    private(set) var removed: Set<UUID> = []
+
+    var people: [String] { Array(Set(entries.values.map(\.person))).sorted() }
+
+    func knows(_ id: UUID) -> Bool { entries[id] != nil || removed.contains(id) }
+
+    /// A recording can arrive twice. The first copy and any corrections win.
+    mutating func add(_ entry: SetEntry) {
+        if !knows(entry.id) { entries[entry.id] = entry }
+    }
+
+    mutating func update(_ entry: SetEntry) {
+        var entry = entry
+        entry.edited = true
+        entry.checked = true
+        entries[entry.id] = entry
+    }
+
+    mutating func remove(_ id: UUID) {
+        entries[id] = nil
+        removed.insert(id)
+    }
+
+    /// Newest first. A gap of three hours starts another workout, because older
+    /// versions of the watch app kept one session open for days.
+    func workouts(person: String? = nil) -> [WorkoutEntry] {
+        var result: [WorkoutEntry] = []
+        let mine = entries.values.filter { person == nil || $0.person == person }
+        for sets in Dictionary(grouping: mine, by: { $0.person + $0.session }).values {
+            var group: [SetEntry] = []
+            for set in sets.sorted(by: { ($0.start, $0.id.uuidString) < ($1.start, $1.id.uuidString) }) {
+                if let last = group.last, set.start.timeIntervalSince(last.end) > 3 * 60 * 60 {
+                    result.append(WorkoutEntry(sets: group))
+                    group = []
+                }
+                group.append(set)
+            }
+            result.append(WorkoutEntry(sets: group))
+        }
+        return result.sorted { $0.start > $1.start }
+    }
+
+    /// One point per workout, oldest first.
+    static func progress(of exercise: String, in workouts: [WorkoutEntry]) -> [ProgressPoint] {
+        workouts.reversed().compactMap { workout in
+            let sets = workout.sets.filter { $0.exercise == exercise && ($0.reps ?? 0) > 0 }
+            guard !sets.isEmpty else { return nil }
+            return ProgressPoint(date: workout.start, weight: sets.compactMap(\.pounds).max() ?? 0,
+                                 reps: sets.compactMap(\.reps).max() ?? 0, volume: sets.reduce(0) { $0 + $1.volume })
+        }
+    }
+
+    /// The best earlier weight, to mark new records. Nil the first time.
+    static func best(of exercise: String, before date: Date, in workouts: [WorkoutEntry]) -> Double? {
+        workouts.filter { $0.start < date }.flatMap(\.sets)
+            .filter { $0.exercise == exercise && ($0.reps ?? 0) > 0 }.compactMap(\.pounds).max()
+    }
+}

@@ -170,6 +170,36 @@ def wisdm(folder):
             yield record('wisdm', f'w{person}', x, [], True, name=names[k])
 
 
+def ulift(folder):
+    """35 people, 15 exercises, whole sessions. One wrist accelerometer, no gyroscope."""
+    names = dict(enumerate('SQUAT PUSH_UP LUNGE JUMPING_JACK BENCH_PRESS GOOD_MORNING DEADLIFT PUSH_PRESS BACK_SQUAT '
+                           'ARM_CURL BB_MILITARY_PRESS BB_BENT_OVER_ROW BURPEE LEG_RAISED_CRUNCH LATERAL_RAISE'.split()))
+    for whole in sorted(Path(folder).rglob('*_whole.csv')):
+        stem = whole.name[:-len('_whole.csv')]
+        v = np.loadtxt(whole, delimiter=',', usecols=(1, 2, 3, 4))
+        origin = v[0, 0]
+        t = (v[:, 0] - origin) / 1000
+        # Bluetooth delivers samples in bursts. Even out the times within each second.
+        gap = np.flatnonzero(np.diff(t) > 1) + 1
+        for s, e in zip(np.r_[0, gap], np.r_[gap, len(t)]):
+            if e - s > 60:
+                k = np.r_[np.arange(s, e - 1, 60), e - 1]
+                t[s:e] = np.interp(np.arange(s, e), k, np.maximum.accumulate(t[k]))
+        sets = []
+        for p in sorted(whole.parent.glob(f'{stem}_segment*.csv')):
+            kind = p.stem.rsplit('_', 1)[1]
+            if kind == 'rest':
+                continue
+            rows = p.read_text().splitlines()
+            info = p.with_suffix('.info').read_text().splitlines()
+            a, b = [(int(r.split(',')[1]) - origin) / 1000 for r in (rows[0], rows[-1])]
+            sets.append((a, b, 'ulift ' + names[int(kind)], int(info[1].split(',')[2])))
+        _, a = resample(t, v[:, 1:] / G)
+        # The board sat with its z axis reversed. See frames.py for the target frame.
+        x = np.hstack([a * [1, 1, -1], np.zeros_like(a)])
+        yield record('ulift', f'u{re.search(r"[0-9]+", stem)[0]}', x, sorted(sets), True, name=stem)
+
+
 if __name__ == '__main__':
     kind, source, out = sys.argv[1:]
     records = list(globals()[kind](source))
