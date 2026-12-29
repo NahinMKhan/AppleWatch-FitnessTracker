@@ -20,6 +20,7 @@ class Config:
     bias: float = 1.0        # evidence added to each peak
     steady: float = 5.0      # penalty for an uneven tempo
     even: float = 0.8        # every other peak below this share is a half repetition
+    skip: float = 1.5        # a gap this many times the usual one may hide a missed peak
     open_reps: int = 4       # a set must contain this many repetitions
     quiet: float = 5.0       # seconds without evidence before closing
     evidence: float = 0.5
@@ -28,6 +29,28 @@ class Config:
     again: float = 0.5       # smallest peak when it repeats the previous exercise
     sure: float = 0.6        # probability its name needs
     other: int = NAMES.index('Other')
+
+
+def halves(frames, heights, skip):
+    """Split steady peaks into the higher and the lower of two alternating kinds.
+
+    The network sometimes misses a peak, which leaves a long gap. The same kind
+    may follow itself only across such a gap, so one miss does not swap the two
+    for the rest of the set. Returns positions of each kind.
+    """
+    gap = np.diff(frames)
+    long = gap >= skip * np.median(gap)
+    high, low, back = heights[0], -heights[0], []
+    for v, far in zip(heights[1:], long):
+        stay_high, stay_low = far and high > low, far and low > high
+        back.append((stay_high, stay_low))
+        high, low = (high if stay_high else low) + v, (low if stay_low else high) - v
+    kind = [high >= low]                         # True is the higher kind
+    for stay_high, stay_low in reversed(back):
+        stay = stay_high if kind[-1] else stay_low
+        kind.append(kind[-1] if stay else not kind[-1])
+    kind = kind[::-1]
+    return [i for i, k in enumerate(kind) if k], [i for i, k in enumerate(kind) if not k]
 
 
 def rhythm(frames, values, c):
@@ -54,14 +77,13 @@ def rhythm(frames, values, c):
             while back[pick[-1]] >= 0:
                 pick.append(int(back[pick[-1]]))
     pick = pick[::-1]
-    # Many movements produce a second, lower peak halfway. It shows as strict
+    # Many movements produce a second, lower peak halfway. It shows as
     # alternation, which real repetitions do not have.
     if len(pick) >= 6:
-        a, b = pick[::2], pick[1::2]
-        if v[a].mean() < v[b].mean():
-            a, b = b, a
+        a, b = halves(f[pick], v[pick], c.skip)
+        a, b = [pick[i] for i in a], [pick[i] for i in b]
         height = np.median(v[a])
-        if np.median(v[b]) < c.even * height and np.mean(v[b] < height) >= .8:
+        if b and np.median(v[b]) < c.even * height and np.mean(v[b] < height) >= .8:
             return a
     return pick
 

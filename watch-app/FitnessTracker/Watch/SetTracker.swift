@@ -12,6 +12,7 @@ struct SetTracker {
         var bias = 1.0               // evidence added to each peak
         var steady = 5.0             // penalty for an uneven tempo
         var even: Float = 0.8        // every other peak below this share is a half repetition
+        var skip = 1.5               // a gap this many times the usual one may hide a missed peak
         var openReps = 4
         var quiet = 5.0              // seconds without evidence before closing
         var evidence: Float = 0.5
@@ -84,22 +85,44 @@ struct SetTracker {
             while i >= 0 { pick.append(peaks[i]); i = back[i] }
         }
         pick.reverse()
-        // Many movements produce a second, lower peak halfway. It shows as strict
+        // Many movements produce a second, lower peak halfway. It shows as
         // alternation, which real repetitions do not have.
         if pick.count >= 6 {
-            var a = stride(from: 0, to: pick.count, by: 2).map { pick[$0] }
-            var b = stride(from: 1, to: pick.count, by: 2).map { pick[$0] }
-            func mean(_ p: [Peak]) -> Float { p.reduce(0) { $0 + $1.height } / Float(p.count) }
-            if mean(a) < mean(b) { swap(&a, &b) }
+            let (a, b) = halves(pick, tuning.skip)
             let height = median(a)
             let lower = b.filter { $0.height < height }.count
-            if median(b) < tuning.even * height && Double(lower) >= 0.8 * Double(b.count) { pick = a }
+            if !b.isEmpty && median(b) < tuning.even * height && Double(lower) >= 0.8 * Double(b.count) { pick = a }
         }
         return pick.map(\.frame)
     }
 
-    private static func median(_ p: [Peak]) -> Float {
-        let h = p.map(\.height).sorted(), n = h.count
+    /// Splits steady peaks into the higher and the lower of two alternating kinds.
+    ///
+    /// The network sometimes misses a peak, which leaves a long gap. The same kind
+    /// may follow itself only across such a gap, so one miss does not swap the two
+    /// for the rest of the set.
+    private static func halves(_ peaks: [Peak], _ skip: Double) -> (high: [Peak], low: [Peak]) {
+        let gaps = zip(peaks.dropFirst(), peaks).map { Double($0.frame - $1.frame) }
+        let limit = skip * median(gaps)
+        var high = Double(peaks[0].height), low = -high, back = [(high: Bool, low: Bool)]()
+        for (p, gap) in zip(peaks.dropFirst(), gaps) {
+            let v = Double(p.height), far = gap >= limit
+            let stay = (high: far && high > low, low: far && low > high)
+            back.append(stay)
+            (high, low) = ((stay.high ? high : low) + v, (stay.low ? low : high) - v)
+        }
+        var kind = high >= low, a = [Peak](), b = [Peak]()
+        for i in peaks.indices.reversed() {
+            if kind { a.append(peaks[i]) } else { b.append(peaks[i]) }
+            if i > 0, !(kind ? back[i - 1].high : back[i - 1].low) { kind.toggle() }
+        }
+        return (a.reversed(), b.reversed())
+    }
+
+    private static func median(_ p: [Peak]) -> Float { median(p.map(\.height)) }
+
+    private static func median<T: BinaryFloatingPoint>(_ values: [T]) -> T {
+        let h = values.sorted(), n = h.count
         return (h[(n - 1) / 2] + h[n / 2]) / 2
     }
 

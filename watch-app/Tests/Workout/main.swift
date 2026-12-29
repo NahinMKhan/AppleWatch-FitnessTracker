@@ -52,6 +52,14 @@ precondition(SetTracker.rhythm(beats.map { SetTracker.Peak(frame: $0.0, height: 
 // Lower peaks halfway through each repetition are not repetitions.
 let halves = (0..<14).map { SetTracker.Peak(frame: 10 + 6 * $0, height: $0 % 2 == 0 ? 0.9 : 0.55) }
 precondition(SetTracker.rhythm(halves, .init()) == (0..<7).map { 10 + 12 * $0 })
+// Missing any one of those lower peaks must not double the count.
+for missed in stride(from: 1, to: 13, by: 2) {
+    let rest = halves.indices.filter { $0 != missed }.map { halves[$0] }
+    precondition(SetTracker.rhythm(rest, .init()) == (0..<7).map { 10 + 12 * $0 })
+}
+// Equal peaks are all repetitions, even with a pause in the middle.
+let paused = (0..<12).map { SetTracker.Peak(frame: 10 + 12 * $0 + ($0 > 5 ? 10 : 0), height: 0.9) }
+precondition(SetTracker.rhythm(paused, .init()).count == 12)
 // A heavy set of two clear repetitions counts. One, or two vague ones, does not,
 // unless the same exercise came just before.
 func heavy(_ tracker: inout SetTracker, reps: Int, height: Float) -> Int? {
