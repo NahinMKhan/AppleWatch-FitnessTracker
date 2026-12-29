@@ -208,11 +208,11 @@ final class LiveWorkout: ObservableObject {
         stream?.previous = set.sure ? set.exercise : stream?.previous
         beginRest(from: set.end)
         guard phase == .running else { return }
+        Alerts.shared.stillLifting()
         if set.needsCheck {
             Taps.check.play()
             Alerts.shared.ask(about: set)
         } else {
-            Alerts.shared.clear()
             Taps.logged.play()
         }
     }
@@ -272,10 +272,8 @@ final class LiveWorkout: ObservableObject {
                 log.recheck(memory: recorder.memory, names: names) { [recorder] in recorder.load(for: $0) }.forEach(store)
             }
         }
-        if id == log.sets.last?.id {
-            stream?.previous = name
-            Alerts.shared.clear()
-        }
+        if id == log.sets.last?.id { stream?.previous = name }
+        Alerts.shared.answered(id)
     }
 
     func confirm(_ id: UUID) { if let set = log[id] { rename(id, to: set.exercise) } }
@@ -295,7 +293,7 @@ final class LiveWorkout: ObservableObject {
         log.remove(id)
         Drafts.remove(id)
         stream?.memory = recorder.memory
-        Alerts.shared.clear()
+        Alerts.shared.answered(id)
     }
 
     /// For exercises that keep the wrist still. Repeats the last one added this way.

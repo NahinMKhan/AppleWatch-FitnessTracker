@@ -15,6 +15,11 @@ struct SetTracker {
         var openReps = 4
         var quiet = 5.0              // seconds without evidence before closing
         var evidence: Float = 0.5
+        var few = 2                  // a heavy set may be this short if every repetition is clear
+        var clear: Float = 0.7       // smallest peak in such a set
+        var again: Float = 0.5       // smallest peak when it repeats the previous exercise
+        var sure = 0.6               // probability its name needs
+        var other: Int?              // index of the name for unknown exercises
     }
 
     struct Peak { let frame: Int; let height: Float }
@@ -36,6 +41,7 @@ struct SetTracker {
     private(set) var time = -1
     private(set) var open: Open?
     private(set) var end = 0
+    private var previous: Int?      // name of the last set
     private var level: Float = 0
     private var recent: [Peak] = []
     private var before: Float = 0
@@ -134,6 +140,20 @@ struct SetTracker {
     /// Also called when the workout ends, so a final set is never lost.
     mutating func close() -> Open? {
         defer { open = nil; recent = [] }
-        return open?.confirmed == true ? open : nil
+        guard var set = open, set.confirmed || short(set) else { return nil }
+        set.confirmed = true
+        previous = set.score.indices.max { set.score[$0] < set.score[$1] }
+        return set
+    }
+
+    /// Whether a set that ended early was a heavy one rather than a stray movement.
+    private func short(_ set: Open) -> Bool {
+        guard set.reps.count >= tuning.few, set.weight > 0,
+              let name = set.score.indices.max(by: { set.score[$0] < set.score[$1] }), name != tuning.other,
+              let lowest = set.peaks.filter({ set.reps.contains($0.frame) }).map(\.height).min() else { return false }
+        if name == previous { return lowest >= tuning.again }
+        let scores = set.score.map { $0 / set.weight }
+        let probability = 1 / scores.reduce(0) { $0 + exp($1 - scores[name]) }
+        return lowest >= tuning.clear && probability >= tuning.sure
     }
 }

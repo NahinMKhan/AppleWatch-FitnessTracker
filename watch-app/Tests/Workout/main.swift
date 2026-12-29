@@ -52,6 +52,21 @@ precondition(SetTracker.rhythm(beats.map { SetTracker.Peak(frame: $0.0, height: 
 // Lower peaks halfway through each repetition are not repetitions.
 let halves = (0..<14).map { SetTracker.Peak(frame: 10 + 6 * $0, height: $0 % 2 == 0 ? 0.9 : 0.55) }
 precondition(SetTracker.rhythm(halves, .init()) == (0..<7).map { 10 + 12 * $0 })
+// A heavy set of two clear repetitions counts. One, or two vague ones, does not,
+// unless the same exercise came just before.
+func heavy(_ tracker: inout SetTracker, reps: Int, height: Float) -> Int? {
+    var found: Int?
+    for i in 0..<(20 * reps + 10) { _ = tracker.add(output(1, i % 20 == 19 && i < 20 * reps ? height : 0.05)) }
+    for _ in 0..<60 { if let s = tracker.add(output(0)) { found = s.reps.count } }
+    return found
+}
+var lifter = SetTracker()
+precondition(heavy(&lifter, reps: 2, height: 0.6) == nil && heavy(&lifter, reps: 1, height: 0.9) == nil)
+precondition(heavy(&lifter, reps: 2, height: 0.9) == 2 && heavy(&lifter, reps: 2, height: 0.6) == 2)
+var nameless = SetTracker.Tuning()
+nameless.other = 0
+var stray = SetTracker(tuning: nameless)
+precondition(heavy(&stray, reps: 3, height: 0.9) == nil && heavy(&stray, reps: 5, height: 0.9) == 5)
 // Movement without repetitions is not a set.
 for _ in 0..<100 { precondition(tracker.add(output(1)) == nil) }
 for _ in 0..<60 { precondition(tracker.add(output(0)) == nil) }
@@ -94,11 +109,11 @@ let sure = found([("Squats", 0.95), ("Lunges", 0.05)], at: 0)
 precondition(sure.sure && !sure.needsCheck && sure.title == "Squats" && sure.reps == 8)
 let unsure = found([("Lat Rows", 0.5), ("Other", 0.3), ("Lat Pulldowns", 0.1), ("Dips", 0.05), ("Squats", 0.05)], at: 100)
 precondition(unsure.title == "Lat Rows?" && unsure.alternatives == ["Lat Pulldowns", "Dips"])
-let nameless = found([("Other", 0.9), ("Dips", 0.1)], at: 200)
-precondition(nameless.exercise == "Dips" && nameless.needsCheck)
+let unnamed = found([("Other", 0.9), ("Dips", 0.1)], at: 200)
+precondition(unnamed.exercise == "Dips" && unnamed.needsCheck)
 precondition(found([], at: 0).exercise == "Exercise")
-today.add(sure, earlier: Load(weight: 135)); today.add(unsure, earlier: nil); today.add(nameless, earlier: nil)
-precondition(today[sure.id]!.load == Load(weight: 135) && today[unsure.id]!.load == nil && today[nameless.id]!.load == Load())
+today.add(sure, earlier: Load(weight: 135)); today.add(unsure, earlier: nil); today.add(unnamed, earlier: nil)
+precondition(today[sure.id]!.load == Load(weight: 135) && today[unsure.id]!.load == nil && today[unnamed.id]!.load == Load())
 precondition(today.unchecked == 2 && today.exercises.map(\.name) == ["Squats", "Lat Rows", "Dips"])
 today.rename(unsure.id, to: "Squats", earlier: Load(weight: 95))
 precondition(today.number(of: today[unsure.id]!) == 2 && today[unsure.id]!.load == Load(weight: 135) && today.unchecked == 1)

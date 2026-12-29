@@ -29,6 +29,9 @@ final class Alerts: NSObject {
 
     private let center = UNUserNotificationCenter.current()
     private static let end = "end"
+    private var asked: UUID?
+    private let ending = UNNotificationCategory(
+        identifier: Alerts.end, actions: [UNNotificationAction(identifier: Alerts.end, title: "End workout")], intentIdentifiers: [])
 
     func activate() { center.delegate = self }
 
@@ -38,10 +41,11 @@ final class Alerts: NSObject {
         let names = [set.exercise] + set.alternatives
         let actions = names.map { UNNotificationAction(identifier: "name:" + $0, title: $0) }
         let category = "set-" + set.id.uuidString
-        center.setNotificationCategories([UNNotificationCategory(identifier: category, actions: actions, intentIdentifiers: [])])
+        center.setNotificationCategories([ending, UNNotificationCategory(identifier: category, actions: actions, intentIdentifiers: [])])
+        asked = set.id
         let content = UNMutableNotificationContent()
         content.title = set.title
-        content.body = "\(set.reps) reps. Which exercise was it?"
+        content.body = "\(set.reps) reps · tap to check"
         content.sound = .default
         content.categoryIdentifier = category
         content.userInfo = ["set": set.id.uuidString]
@@ -49,8 +53,7 @@ final class Alerts: NSObject {
     }
 
     func askToEnd(minutes: Int) {
-        center.setNotificationCategories([UNNotificationCategory(
-            identifier: Self.end, actions: [UNNotificationAction(identifier: Self.end, title: "End workout")], intentIdentifiers: [])])
+        if asked == nil { center.setNotificationCategories([ending]) }
         let content = UNMutableNotificationContent()
         content.title = "Still training?"
         content.body = "No sets for \(minutes) minutes."
@@ -59,7 +62,19 @@ final class Alerts: NSObject {
         center.add(UNNotificationRequest(identifier: Self.end, content: content, trigger: nil))
     }
 
-    func clear() { center.removeDeliveredNotifications(withIdentifiers: ["check", Self.end]) }
+    func clear() {
+        asked = nil
+        center.removeDeliveredNotifications(withIdentifiers: ["check", Self.end])
+    }
+
+    /// The question stays until it is answered, even when more sets follow.
+    func answered(_ id: UUID) {
+        guard asked == id else { return }
+        asked = nil
+        center.removeDeliveredNotifications(withIdentifiers: ["check"])
+    }
+
+    func stillLifting() { center.removeDeliveredNotifications(withIdentifiers: [Self.end]) }
 }
 
 extension Alerts: UNUserNotificationCenterDelegate {

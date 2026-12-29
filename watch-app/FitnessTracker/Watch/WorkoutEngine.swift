@@ -67,6 +67,8 @@ final class WorkoutEngine {
         self.net = net
         self.frame = frame
         self.memory = memory.matching(net.id)
+        var tuning = tuning
+        tuning.other = net.names.firstIndex(of: "Other")
         tracker = SetTracker(tuning: tuning)
     }
 

@@ -44,7 +44,7 @@ extension SetEntry {
         self.init(id: id, session: f["session_id"] ?? "", person: f["participant_id"] ?? "", exercise: name,
                   reps: f["completed_reps"].flatMap(Int.init), weight: f["weight"].flatMap(Double.init),
                   unit: f["unit"].flatMap { $0.isEmpty ? nil : $0 } ?? "lb", start: start,
-                  end: f["end_utc"].flatMap(format.date(from:)) ?? start, checked: f["label_confirmed"] != "0")
+                  end: f["end_utc"].flatMap(format.date(from:)) ?? start, checked: f["label_confirmed"] != "0" || f["name_sure"] == "1")
         var notes: [String] = []
         if let rir = f["reported_rir"], !rir.isEmpty { notes.append("RIR \(rir)") }
         if let end = f["end_trigger"], !["manual", "auto", ""].contains(end) { notes.append("Interrupted") }

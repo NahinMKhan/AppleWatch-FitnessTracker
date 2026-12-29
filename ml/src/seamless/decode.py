@@ -4,6 +4,7 @@ It consumes one network frame (0.16 s) at a time and never looks ahead.
 """
 from dataclasses import dataclass, field
 import numpy as np
+from frames import NAMES
 
 HOP = 4 / 25
 PERIODS = 3.5 * (60 / 3.5) ** (np.arange(18) / 17)    # 0.56 to 9.6 s per repetition
@@ -22,6 +23,11 @@ class Config:
     open_reps: int = 4       # a set must contain this many repetitions
     quiet: float = 5.0       # seconds without evidence before closing
     evidence: float = 0.5
+    few: int = 2             # a heavy set may be this short if every repetition is clear
+    clear: float = 0.7       # smallest peak in such a set
+    again: float = 0.5       # smallest peak when it repeats the previous exercise
+    sure: float = 0.6        # probability its name needs
+    other: int = NAMES.index('Other')
 
 
 def rhythm(frames, values, c):
@@ -78,6 +84,7 @@ class Tracker:
         self.before, self.newest = 0.0, 0.0
         self.classes, self.live = classes, live    # live=False counts once, when a set closes
         self.last = -10 ** 9
+        self.previous = -1      # name of the last set
 
     def peak(self, p):
         """Height of the previous frame if it was a local maximum, else 0."""
@@ -118,10 +125,27 @@ class Tracker:
 
     def close(self):
         s, self.current, self.recent = self.current, None, []
-        if s and s.confirmed >= 0:
-            s.reps = [s.peaks[i][0] for i in rhythm(*zip(*s.peaks), self.c)]
+        if not s or not s.peaks:
+            return
+        pick = [s.peaks[i] for i in rhythm(*zip(*s.peaks), self.c)]
+        if s.confirmed < 0 and self.short(s, pick):
+            s.confirmed = self.t
+        if s.confirmed >= 0:
+            s.reps = [f for f, _ in pick]
             s.end = self.last
+            self.previous = int(s.score.argmax())
             self.sets.append(s)
+
+    def short(self, s, pick):
+        """Whether a set that ended early was a heavy one rather than a stray movement."""
+        c, name = self.c, int(s.score.argmax())
+        if len(pick) < c.few or not s.weight or name == c.other:
+            return False
+        lowest = min(v for _, v in pick)
+        if name == self.previous:
+            return lowest >= c.again
+        q = s.score / s.weight
+        return lowest >= c.clear and np.exp(q[name] - np.logaddexp.reduce(q)) >= c.sure
 
 
 def count(rep, c=Config()):

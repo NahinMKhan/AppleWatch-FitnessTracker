@@ -23,6 +23,17 @@ enum Exercises {
     static let bodyweight: Set = ["Push Ups", "Pull Ups", "Dips", "Sit Ups", "Ab Crunches", "Burpees",
                                   "Jumping Jacks", "Box Jumps", "Russian Twists"]
 
+    /// Where the weight dial starts the first time, so nobody turns it up from zero.
+    static func firstWeight(_ name: String) -> Double {
+        if bodyweight.contains(name) { return 0 }
+        switch name {
+        case "Squats", "Deadlifts", "Bench Press", "Leg Press", "Hip Thrusts": return 135
+        case "Lat Pulldowns", "Lat Rows", "Chest Press", "Incline Chest Press", "Leg Extensions", "Leg Curls", "Calf Raises": return 80
+        case "Tricep Pushdowns", "Dumbbell Rows", "Shoulder Press", "Skull Crushers", "Kettlebell Swings": return 40
+        default: return 20
+        }
+    }
+
     /// Letters, numbers, spaces and hyphens only, because names go into CSV files.
     static func valid(_ name: String) -> Bool {
         (1...36).contains(name.count) && name.first?.isLetter == true

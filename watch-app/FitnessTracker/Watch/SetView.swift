@@ -78,10 +78,10 @@ struct SetView: View {
         .onChange(of: activities, initial: true) {
             if !activities.contains(selection) { selection = "Bicep Curl"; automatic = true }
         }
-        .alert("Recorder", isPresented: Binding(get: { recorder.message != nil }, set: { _ in recorder.message = nil })) {
+        .alert("Recorder", isPresented: Binding(get: { recorder.message != nil }, set: { if !$0 { DispatchQueue.main.async { recorder.message = nil } } })) {
             Button("OK") {}
         } message: { Text(recorder.message ?? "") }
-        .alert("Workout", isPresented: Binding(get: { live.message != nil }, set: { _ in live.message = nil })) {
+        .alert("Workout", isPresented: Binding(get: { live.message != nil }, set: { if !$0 { DispatchQueue.main.async { live.message = nil } } })) {
             Button("OK") {}
         } message: { Text(live.message ?? "") }
     }

@@ -60,25 +60,30 @@ private struct LiftingView: View {
     var body: some View {
         VStack(spacing: 2) {
             Text(workout.live.exercise ?? "Identifying…")
-                .font(.headline).foregroundStyle(workout.live.exercise == nil ? .secondary : .primary)
-                .lineLimit(1).minimumScaleFactor(0.6)
+                .font(.system(.title3, design: .rounded, weight: .semibold))
+                .foregroundStyle(workout.live.exercise == nil ? .secondary : .primary)
+                .lineLimit(1).minimumScaleFactor(0.6).layoutPriority(1)
             Text("\(workout.live.reps)")
-                .font(.system(size: 76, weight: .bold, design: .rounded))
+                .font(.system(size: 72, weight: .bold, design: .rounded))
                 .foregroundStyle(.green).monospacedDigit()
                 .contentTransition(.numericText())
                 .accessibilityLabel("\(workout.live.reps) reps")
-            if let start = workout.liveStart {
-                Text(start, style: .timer).font(.headline).monospacedDigit()
+            HStack(spacing: 8) {
+                if let start = workout.liveStart {
+                    Text(start, style: .timer).monospacedDigit().fixedSize()
+                }
+                if let detail { Text(detail).foregroundStyle(.secondary) }
             }
-            if let name = workout.live.exercise {
-                let number = workout.log.sets.filter { $0.exercise == name }.count + 1
-                let load = workout.log.sets.last { $0.exercise == name }?.load
-                Text(["Set \(number)", load?.display].compactMap { $0 }.joined(separator: " · "))
-                    .font(.caption).foregroundStyle(.secondary)
-            }
+            .font(.footnote.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7)
         }
         .frame(maxWidth: .infinity)
         .animation(.snappy, value: workout.live.reps)
+    }
+
+    private var detail: String? {
+        guard let name = workout.live.exercise else { return nil }
+        let earlier = workout.log.sets.filter { $0.exercise == name }
+        return ["Set \(earlier.count + 1)", earlier.last?.load?.display].compactMap { $0 }.joined(separator: " · ")
     }
 }
 
@@ -99,6 +104,7 @@ private struct ControlsView: View {
                     if let health = workout.health { Vitals(health: health) }
                 }
                 .font(.caption).foregroundStyle(.secondary)
+                if let health = workout.health { Paused(health: health) }
                 ActionButton(title: "End workout", icon: "stop.fill") { ending = true }
                 Button(action: add) {
                     Label("Add a set", systemImage: "plus").recorderControl()
@@ -115,12 +121,30 @@ private struct ControlsView: View {
     }
 }
 
-private struct Vitals: View {
+/// watchOS has its own pause button. Sets are still found, but calories are not counted.
+private struct Paused: View {
     @ObservedObject var health: HealthSession
 
     var body: some View {
-        if let rate = health.heartRate { Label("\(Int(rate))", systemImage: "heart.fill") }
-        if let calories = health.calories { Text("\(Int(calories)) cal") }
+        if health.paused {
+            Button { health.resume() } label: { Label("Paused · Resume", systemImage: "play.fill").recorderControl() }
+                .buttonStyle(.plain)
+        }
+    }
+}
+
+private struct Vitals: View {
+    @ObservedObject var health: HealthSession
+    var pulse = true
+
+    var body: some View {
+        if pulse, let rate = health.heartRate {
+            HStack(spacing: 3) {
+                Image(systemName: "heart.fill")
+                Text("\(Int(rate))").fixedSize()
+            }
+        }
+        if let calories = health.calories, calories >= 1 { Text("\(Int(calories)) cal") }
     }
 }
 
@@ -133,13 +157,20 @@ private struct RestView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 6) {
-                if set.needsCheck {
-                    Label("Check the name", systemImage: "questionmark.circle.fill").foregroundStyle(.orange)
-                } else {
-                    Label("Set \(workout.log.number(of: set)) logged", systemImage: "checkmark.circle.fill")
-                        .foregroundStyle(.green)
+                HStack {
+                    Label(set.needsCheck ? "Which one?" : "Set \(workout.log.number(of: set)) logged",
+                          systemImage: set.needsCheck ? "questionmark.circle.fill" : "checkmark.circle.fill")
+                        .foregroundStyle(set.needsCheck ? .orange : .green)
+                        .lineLimit(1).minimumScaleFactor(0.7)
+                    Spacer(minLength: 4)
+                    if let rest = workout.restStart {
+                        Text(rest, style: .timer)
+                            .font(.system(.title2, design: .rounded, weight: .bold)).monospacedDigit().fixedSize()
+                            .accessibilityLabel("Rest")
+                    }
                 }
-                if let rest = workout.restStart { RestTimer(start: rest, target: workout.restTarget) }
+                .padding(.horizontal, 6)
+                if let rest = workout.restStart, workout.restTarget > 0 { RestBar(start: rest, target: workout.restTarget) }
                 SetFields(workout: workout, set: set, exercises: exercises)
                 Button("Not a set") { workout.remove(set.id) }
                     .font(.caption).foregroundStyle(.secondary).buttonStyle(.plain).padding(.top, 8)
@@ -150,26 +181,21 @@ private struct RestView: View {
     }
 }
 
-private struct RestTimer: View {
+private struct RestBar: View {
     let start: Date
     let target: Int
 
     var body: some View {
-        VStack(spacing: 3) {
-            Text(start, style: .timer)
-                .font(.system(.title, design: .rounded, weight: .bold)).monospacedDigit()
-                .accessibilityLabel("Rest")
-            if target > 0 {
-                ProgressView(timerInterval: start...start.addingTimeInterval(Double(target)), countsDown: false) {
-                    EmptyView()
-                } currentValueLabel: {
-                    EmptyView()
-                }
-                .tint(.green)
-                .padding(.horizontal, 24)
-                .accessibilityHidden(true)
-            }
+        ProgressView(timerInterval: start...start.addingTimeInterval(Double(target)), countsDown: false) {
+            EmptyView()
+        } currentValueLabel: {
+            EmptyView()
         }
+        .tint(.green)
+        .scaleEffect(x: 1, y: 0.5)
+        .frame(height: 6)
+        .padding(.horizontal, 6)
+        .accessibilityHidden(true)
     }
 }
 
@@ -225,7 +251,7 @@ private struct SetFields: View {
                     edit = nil
                 }
             case .weight:
-                WeightView(initial: set.load ?? Load(), startAfter: false) {
+                WeightView(initial: set.load ?? Load(weight: Exercises.firstWeight(set.exercise)), startAfter: false) {
                     workout.setLoad($0, for: set.id)
                     edit = nil
                 }
@@ -327,9 +353,9 @@ private struct SummaryView: View {
                     Text("\(max(1, Int(end.timeIntervalSince(start) / 60))) min")
                 }
                 Text(workout.log.sets.count == 1 ? "1 set" : "\(workout.log.sets.count) sets")
-                if let health = workout.health { Vitals(health: health) }
+                if let health = workout.health { Vitals(health: health, pulse: false) }
             }
-            .font(.caption).foregroundStyle(.secondary)
+            .font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7)
             if workout.log.unchecked > 0 {
                 Text("Tap a set marked ? to check its name.").font(.caption).foregroundStyle(.orange)
             }

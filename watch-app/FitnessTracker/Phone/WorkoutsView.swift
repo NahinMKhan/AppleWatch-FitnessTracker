@@ -60,7 +60,7 @@ private struct WorkoutCard: View {
                     .accessibilityLabel("\(workout.unchecked) names to check")
                 }
             }
-            Text(workout.summary).font(.subheadline).foregroundStyle(.secondary)
+            Text("\(workout.start, format: .dateTime.hour().minute()) · \(workout.summary)").font(.subheadline).foregroundStyle(.secondary)
             Text(workout.exercises.map(\.name).joined(separator: ", "))
                 .font(.subheadline).lineLimit(2)
         }

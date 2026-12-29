@@ -26,6 +26,10 @@ precondition(entry.id == curl.id && entry.exercise == "Bicep Curl" && entry.reps
 precondition(abs(entry.start.timeIntervalSince(base)) < 0.01 && entry.end.timeIntervalSince(entry.start) == 30)
 precondition(SetEntry(csv: recording("Lat Rows", nil, 8, at: base, workout: monday, confirmed: false).csv(pulses: []))!.weight == nil)
 precondition(!SetEntry(csv: recording("Lat Rows", nil, 8, at: base, workout: monday, confirmed: false).csv(pulses: []))!.checked)
+// A name the watch was sure of needs no check on the phone, though nobody confirmed it.
+var certain = recording("Lat Rows", 90, 8, at: base, workout: monday, confirmed: false)
+certain.nameSure = true
+precondition(SetEntry(csv: certain.csv(pulses: []))!.checked)
 // Sets added by hand have no motion but still arrive with their details.
 let leg = recording("Leg Press", 270, 12, at: base.addingTimeInterval(600), workout: monday, byHand: true)
 precondition(SetEntry(csv: leg.csv(pulses: []))!.volume == 270 * 12)

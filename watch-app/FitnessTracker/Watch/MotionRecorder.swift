@@ -334,6 +334,7 @@ final class MotionRecorder: NSObject, ObservableObject {
         result.autoDetected = true
         result.suggestedExercise = set.detected.guesses.first?.name
         result.labelConfirmed = set.confirmed
+        result.nameSure = set.sure
         result.addedByHand = set.byHand
         result.trigger = "auto"
         return result

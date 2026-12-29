@@ -9,6 +9,7 @@ final class HealthSession: NSObject, ObservableObject {
 
     @Published private(set) var heartRate: Double?
     @Published private(set) var calories: Double?
+    @Published private(set) var paused = false     // from the system's own workout controls
     var onEvent: ((Event) -> Void)?
 
     private let store: HKHealthStore
@@ -53,6 +54,8 @@ final class HealthSession: NSObject, ObservableObject {
         builder?.delegate = self
     }
 
+    func resume() { session.resume() }
+
     func start() {
         let now = Date()
         session.startActivity(with: now)
@@ -81,6 +84,7 @@ extension HealthSession: HKWorkoutSessionDelegate {
     nonisolated func workoutSession(_ workoutSession: HKWorkoutSession, didChangeTo toState: HKWorkoutSessionState,
                                     from fromState: HKWorkoutSessionState, date: Date) {
         Task { @MainActor in
+            self.paused = toState == .paused
             switch toState {
             case .running: self.onEvent?(.running)
             case .ended, .stopped: self.onEvent?(.ended)
