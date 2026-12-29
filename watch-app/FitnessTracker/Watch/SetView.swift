@@ -1,14 +1,7 @@
 import SwiftUI
 
 struct SetView: View {
-    static let exercises = [
-        "Bicep Curl", "Tricep Pushdowns", "Overhead Tricep Extensions",
-        "Tricep Extensions", "Lateral Raise", "Shoulder Press",
-        "Lat Pulldowns", "Lat Rows", "Chest Press", "Bench Press",
-        "Chest Flies", "Incline Chest Press", "Ab Crunches",
-        "Rear Delt Flies", "Pull Ups", "Squats", "Deadlifts", "Front Raise",
-        "Skull Crushers", "Tricep Kickbacks", "Wall Balls", "Box Jumps"
-    ] + RepCounters.additional.filter { !["Squats", "Chest Press"].contains($0) }
+    static let exercises = Exercises.all
     private static let otherActivities = ["Rest", "Walking"]
 
     private enum Sheet: String, Identifiable {
@@ -17,18 +10,12 @@ struct SetView: View {
     }
 
     @AppStorage("autoDetect") private var automatic = true
-    private var activities: [String] { [AutoDetector.mode] + Self.exercises + recorder.library.names + Self.otherActivities }
+    private var activities: [String] { Self.exercises + recorder.library.names + Self.otherActivities }
     @AppStorage("collectionExercise") private var selection = "Bicep Curl"
     @FocusState private var crownFocused: Bool
     @State private var sheet: Sheet?
-    @StateObject private var recorder: MotionRecorder
-    @StateObject private var live: LiveWorkout
-
-    init() {
-        let recorder = MotionRecorder()
-        _recorder = StateObject(wrappedValue: recorder)
-        _live = StateObject(wrappedValue: LiveWorkout(recorder: recorder))
-    }
+    @ObservedObject private var recorder = MotionRecorder.shared
+    @ObservedObject private var live = LiveWorkout.shared
 
     @Environment(\.scenePhase) private var phase
     @AppStorage("heartRate") private var heartRate = false
@@ -73,37 +60,71 @@ struct SetView: View {
             .recorderPage()
         }
         .onChange(of: phase) { _, phase in
-            if phase == .background { recorder.cancelStart(); live.cancelStart() }
+            if phase == .background {
+                recorder.cancelStart()
+                live.cancelStart()
+                // Nobody should lose a workout by forgetting to press Save.
+                if live.phase == .summary && !live.log.sets.isEmpty {
+                    ProcessInfo.processInfo.performExpiringActivity(withReason: "Save workout") { expired in
+                        guard !expired else { return }
+                        let done = DispatchSemaphore(value: 0)
+                        Task { @MainActor in await LiveWorkout.shared.save(); done.signal() }
+                        done.wait()
+                    }
+                }
+            }
             if phase == .active { RecordingSync.shared.sendPending() }
         }
         .onChange(of: activities, initial: true) {
             if !activities.contains(selection) { selection = "Bicep Curl"; automatic = true }
         }
-        .alert("Recorder", isPresented: Binding(get: { recorder.message != nil }, set: { _ in recorder.message = nil })) {
+        .alert("Recorder", isPresented: Binding(get: { recorder.message != nil }, set: { if !$0 { DispatchQueue.main.async { recorder.message = nil } } })) {
             Button("OK") {}
         } message: { Text(recorder.message ?? "") }
-        .alert("Workout", isPresented: Binding(get: { live.message != nil }, set: { _ in live.message = nil })) {
+        .alert("Workout", isPresented: Binding(get: { live.message != nil }, set: { if !$0 { DispatchQueue.main.async { live.message = nil } } })) {
             Button("OK") {}
         } message: { Text(live.message ?? "") }
     }
 
     private var activityIndex: Binding<Int> {
         Binding {
-            automatic ? 0 : (activities.firstIndex(of: selection) ?? 1)
+            activities.firstIndex(of: selection) ?? 0
         } set: { index in
             guard sheet == nil, recorder.startedAt == nil, !recorder.preparing,
                   recorder.pending == nil, activities.indices.contains(index) else { return }
-            choose(activities[index])
+            selection = activities[index]
         }
     }
 
-    private func choose(_ name: String) {
-        automatic = name == AutoDetector.mode
-        if !automatic { selection = name }
+    @ViewBuilder private var home: some View {
+        if automatic { workoutHome } else { collectionHome }
     }
 
-    // Keep a single focus target as the mode changes beneath the dial.
-    private var home: some View {
+    /// Turning the Crown does nothing here, so a bump cannot change the mode.
+    private var workoutHome: some View {
+        VStack(spacing: 8) {
+            Image(systemName: "figure.strengthtraining.traditional").font(.title).foregroundStyle(.green)
+            Text("Ready to lift").font(.system(.title3, design: .rounded, weight: .bold))
+            ActionButton(title: "Start workout", icon: "play.fill") { live.start(heartRate: heartRate) }
+            HStack(spacing: 6) {
+                Button { automatic = false } label: { pill(Text("Data Collection")) }
+                Button { sheet = .workout } label: { pill(Image(systemName: "ellipsis"), width: 44) }
+                    .accessibilityLabel("Settings")
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 8)
+    }
+
+    private func pill(_ content: some View, width: CGFloat? = nil) -> some View {
+        content
+            .font(.caption).lineLimit(1).minimumScaleFactor(0.7)
+            .padding(.horizontal, 8)
+            .frame(maxWidth: width ?? .infinity, minHeight: 36)
+            .background(RecorderStyle.surface, in: Capsule())
+    }
+
+    private var collectionHome: some View {
         let weight = recorder.load(for: selection)
         let needsWeight = isLift && weight == nil
         return VStack(spacing: 6) {
@@ -111,11 +132,11 @@ struct SetView: View {
                 VStack(spacing: 2) {
                     HStack(spacing: 4) {
                         Image(systemName: "digitalcrown.horizontal.arrow.clockwise")
-                        Text(automatic ? "Turn for exercises" : "Data Collection")
+                        Text("Data Collection")
                     }
                     .font(.caption2)
                     .foregroundStyle(.secondary)
-                    Text(automatic ? AutoDetector.mode : selection)
+                    Text(selection)
                         .font(.system(.title3, design: .rounded, weight: .bold))
                         .foregroundStyle(.green)
                         .lineLimit(2)
@@ -129,39 +150,22 @@ struct SetView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Choose exercise")
-            .accessibilityValue(automatic ? AutoDetector.mode : selection)
+            .accessibilityValue(selection)
             HStack(spacing: 6) {
-                if automatic {
-                    Button("Data Collection") { automatic = false }
-                        .font(.caption).lineLimit(1).minimumScaleFactor(0.7)
-                        .frame(maxWidth: .infinity, minHeight: 36)
-                        .background(RecorderStyle.surface, in: Capsule())
-                } else if isLift {
-                    Button(weight?.display ?? "Weight") { sheet = .weight }
-                        .font(.subheadline.weight(.medium))
-                        .lineLimit(1).minimumScaleFactor(0.72)
-                        .frame(maxWidth: .infinity, minHeight: 36)
-                        .background(RecorderStyle.surface, in: Capsule())
+                Button { automatic = true } label: { pill(Image(systemName: "chevron.left"), width: 36) }
+                    .accessibilityLabel("Back to workouts")
+                if isLift {
+                    Button { sheet = .weight } label: { pill(Text(weight?.display ?? "Weight")) }
                         .accessibilityHint("Set weight in pounds")
                 }
                 Button { sheet = .workout } label: {
-                    HStack(spacing: 4) {
-                        if !automatic {
-                            Text(isLift ? "Set \(recorder.workout.nextSet(for: selection))" : "Session")
-                        }
-                        Image(systemName: "ellipsis")
-                    }
-                    .font(.caption).lineLimit(1).minimumScaleFactor(0.7)
-                    .frame(minWidth: 40, maxWidth: automatic ? 44 : .infinity, minHeight: 36)
-                    .background(RecorderStyle.surface, in: Capsule())
+                    pill(Text(isLift ? "Set \(recorder.workout.nextSet(for: selection))" : "Session"))
                 }
-                .accessibilityLabel("Session settings")
+                .accessibilityLabel("Settings")
             }
             .buttonStyle(.plain)
-            ActionButton(title: automatic ? "Start workout" : "Start set", icon: "play.fill") {
-                if automatic {
-                    live.start(heartRate: heartRate)
-                } else if needsWeight {
+            ActionButton(title: "Start set", icon: "play.fill") {
+                if needsWeight {
                     sheet = .firstSet
                 } else {
                     recorder.start(exercise: selection, load: isLift ? weight : nil, heartRate: heartRate)
@@ -182,9 +186,8 @@ struct SetView: View {
     }
 
     private var exerciseList: some View {
-        CrownChoice(title: "Exercise", options: activities,
-                    current: automatic ? AutoDetector.mode : selection) { name in
-            choose(name)
+        CrownChoice(title: "Exercise", options: activities, current: selection) { name in
+            selection = name
             sheet = nil
         }
     }
@@ -289,7 +292,6 @@ extension View {
     func recorderPage() -> some View {
         self
             .foregroundStyle(.white)
-            .tint(.white)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color.black.ignoresSafeArea())
     }

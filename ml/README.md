@@ -13,16 +13,17 @@ same code path runs on the watch and in the command line replay.
 | Combine with this person's confirmed sets | | `PersonalMemory.swift` |
 
 Input is total acceleration and rotation at 25 Hz. Output comes every 0.16 s and
-uses only past motion. The network has about 0.7 million weights and ships as
+uses only past motion. The network has about 1.1 million weights and ships as
 `MotionNet.bin`. No raw recordings are included in the app.
 
 A set opens when the network is confident that exercise is under way, and is kept
-only after four reps. Reps from the previous five seconds are recovered. Counting
+after four reps. A set that ends after two or three is kept only if every rep is clear
+and the name is likely, or if it repeats the previous exercise. Reps from the previous five seconds are recovered. Counting
 picks the peaks that form the steadiest sequence, so a weak rep on the beat counts
 and a bump between reps doesn't. Five quiet seconds close the set.
 
 The name comes from evidence averaged over the set, the last exercise and up to six
-confirmed sets per exercise. Below 80% the watch asks.
+confirmed sets per exercise. Below 80% the watch logs its best guess and asks.
 
 ## Accuracy
 
@@ -31,16 +32,19 @@ when a set began or what it was. "Named" uses its first guess.
 
 | Source | Sets | Found | Named | Reps exact | Reps within one |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| BigThree100, Apple Watch barbell lifts | 228 | 100% | 99% | 51% | 97% |
-| MM-Fit, whole workouts | 278 | 100% | 98% | 74% | 97% |
-| RecoFit, whole gym sessions | 252 | 96% | 85% | 62% | 86% |
-| MyoGym, 30 gym exercises | 57 | 100% | 82% | 51% | 85% |
-| CrossFit | 55 | 96% | 96% | 0% | 65% |
+| BigThree100, Apple Watch barbell lifts | 228 | 100% | 99% | 53% | 96% |
+| MM-Fit, whole workouts | 278 | 100% | 97% | 74% | 93% |
+| RecoFit, whole gym sessions | 290 | 97% | 90% | 64% | 88% |
+| MyoGym, 30 gym exercises | 61 | 100% | 84% | 51% | 83% |
+| CrossFit | 61 | 98% | 98% | 2% | 72% |
+| uLift, barbell and dumbbell sessions | 306 | 98% | 95% | 74% | 92% |
 
-- False sets: 13 in 27.7 hours of rest, walking and daily activities.
+- False sets: 15 in 31.2 hours of rest, walking and daily activities.
+- Heavy sets: with real sets cut short after the given number of reps, the watch logged
+  about 60% of triples, 40% of doubles and almost no singles. These are simulated.
 - A set appears on screen a median 8.5 seconds after it starts.
-- When a name is shown instead of a question, it is right 90 to 99% of the time in
-  these sources.
+- When a name is shown instead of a question, it is right 97 to 100% of the time in
+  these sources. That happens for 79 to 100% of sets, depending on the source.
 - Exercises and grips missing from training are much harder. On 148 sets from one
   unseen Apple Watch lifter doing cable and incline variants, an earlier network named
   55% and counted 73% within one. After learning from each corrected set, naming
@@ -72,6 +76,7 @@ commercial release, especially where no license is stated.
 | [BigThree100](https://digital-media-lab.uni-bremen.de/BigThree100/) | 98 | Barbell lifts on Apple Watch | CC BY 4.0 |
 | [CaRa](https://github.com/bbvisual/CaRaCount) | 10 | Extra rep counts | CC BY 4.0 |
 | [Gym Workout IMU](https://www.kaggle.com/datasets/shakthisairam123/gym-workout-imu-dataset) | 1 | 21 exercises on Apple Watch | MIT, per its listing |
+| [uLift](https://github.com/JeiKeiLim/uLift-dataset) | 35 | Barbell and dumbbell sets, no gyroscope | None stated |
 | [WISDM](https://archive.ics.uci.edu/dataset/507) | 51 | Daily activities, so they aren't counted | Check the UCI page |
 
 Most sources are split by person. The CrossFit files don't identify lifters, so
@@ -87,7 +92,7 @@ Keep all data outside Git. An Apple M1 Max trains one network in about 20 minute
 From `ml/src/seamless`, with `D` as the data folder:
 
 ```sh
-# Repeat for each source: recofit mmfit myogym applewatch bigthree crossfit cara wisdm
+# Repeat for each source: recofit mmfit myogym applewatch bigthree crossfit cara wisdm ulift
 python sources.py recofit $D/raw/multi.mat $D/recofit.pkl
 python prepare.py $D recofit mmfit myogym applewatch bigthree crossfit cara wisdm
 # First pass. The first network also finds where barbell sets begin.
@@ -111,6 +116,14 @@ python export.py $D/final.pt $D/all.pkl ../../../watch-app/FitnessTracker/Watch/
 `tune.py` chooses the constants in `decode.py` on validation people. Copy changes to
 `SetTracker.Tuning`. `evaluate.py` reports held-out results.
 
+The network shipped now is wider and also saw uLift. Prepare that source too, then:
+
+```sh
+python train.py $D/all.pkl $D/wide.pt --reps $D/reps_ab.pkl --width 160 --steps 14000
+python train.py $D/release.pkl $D/release.pt --reps $D/reps_release.pkl --splits train,val --also applewatch --width 160 --steps 5000 --init $D/wide.pt
+python train.py $D/release.pkl $D/final.pt --reps $D/reps_release.pkl --splits train,val --also applewatch,own --width 160 --steps 1500 --init $D/release.pt
+```
+
 The first two networks here were trained with an earlier version of the
 augmentation, so a rerun will be close but not identical.
 
@@ -118,14 +131,18 @@ augmentation, so a rerun will be close but not identical.
 
 ```sh
 W=watch-app/FitnessTracker/Watch
+A=watch-app/FitnessTracker
 swiftc $W/{Recording,ExerciseLibrary}.swift watch-app/Tests/main.swift -o /tmp/unit-test
 /tmp/unit-test
-swiftc -O $W/{Recording,MotionNet,SetTracker,PersonalMemory,WorkoutEngine}.swift \
-  watch-app/Tests/Workout/main.swift -o /tmp/workout-test
+swiftc $A/Exercises.swift $A/Phone/History.swift $W/Recording.swift \
+  watch-app/Tests/History/main.swift -o /tmp/history-test
+/tmp/history-test
+swiftc -O $W/{Recording,MotionNet,SetTracker,PersonalMemory,WorkoutEngine,SetLog}.swift \
+  $A/Exercises.swift watch-app/Tests/Workout/main.swift -o /tmp/workout-test
 /tmp/workout-test $W/MotionNet.bin path/to/set.csv
 ```
 
-The second command replays any exported CSV through the hands-free workout and
+The last command replays any exported CSV through the hands-free workout and
 prints what the watch would have logged.
 
 ## Limitations
@@ -135,5 +152,5 @@ prints what the watch would have logged.
 - Exercises that keep the wrist still, such as leg press or planks, are not detected.
 - Counts are most often off by one at the first or last rep, where getting into
   position looks like a rep.
-- Sets of fewer than four reps are not logged. Use Data Collection for heavy singles.
+- Heavy sets of two or three reps are often missed and singles nearly always. Add them by hand.
 - Alternating arms count the reps of the wrist wearing the watch.

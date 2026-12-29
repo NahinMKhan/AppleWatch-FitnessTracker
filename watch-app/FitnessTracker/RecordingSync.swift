@@ -29,9 +29,6 @@ final class RecordingSync: NSObject, ObservableObject, WCSessionDelegate {
         let session = WCSession.default
         session.delegate = self
         session.activate()
-        #if os(iOS)
-        reload()
-        #endif
     }
 
     func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState,
@@ -74,12 +71,33 @@ final class RecordingSync: NSObject, ObservableObject, WCSessionDelegate {
         }
     }
 
+    /// A month of workouts can fill hundreds of megabytes. Only files that the
+    /// phone confirmed storing are ever removed.
+    private func removeOldRecordings() {
+        let limit = Date(timeIntervalSinceNow: -30 * 24 * 60 * 60)
+        for file in (try? RecordingFiles.all()) ?? [] where delivered.contains(file.lastPathComponent) {
+            if let made = try? file.resourceValues(forKeys: [.creationDateKey]).creationDate, made < limit {
+                try? FileManager.default.removeItem(at: file)
+            }
+        }
+    }
+
     func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any]) {
+        if let id = (userInfo["corrected"] as? String).flatMap(UUID.init), let exercise = userInfo["exercise"] as? String {
+            let pounds = userInfo["pounds"] as? Double, person = userInfo["person"] as? String
+            Task { @MainActor in
+                // Someone else may be wearing the watch by now.
+                guard person == MotionRecorder.shared.workout.participant.uuidString else { return }
+                await MotionRecorder.shared.apply(correction: id, exercise: exercise, pounds: pounds)
+            }
+            return
+        }
         guard let name = userInfo["stored"] as? String else { return }
         DispatchQueue.main.async {
             if self.delivered.insert(name).inserted {
                 UserDefaults.standard.set(Array(self.delivered), forKey: "delivered")
                 self.pendingCount = max(0, self.pendingCount - 1)
+                self.removeOldRecordings()
             }
         }
     }
@@ -95,7 +113,14 @@ final class RecordingSync: NSObject, ObservableObject, WCSessionDelegate {
     }
 
     #else
-    @Published private(set) var files: [PhoneRecording] = []
+    /// Tells the watch about a name or weight fixed on the phone, so it learns from it.
+    /// Only the latest set of a lift changes the weight the watch suggests next.
+    func sendCorrection(_ entry: SetEntry, latest: Bool) {
+        guard WCSession.isSupported(), WCSession.default.activationState == .activated else { return }
+        var fix: [String: Any] = ["corrected": entry.id.uuidString, "exercise": entry.exercise, "person": entry.person]
+        if latest { fix["pounds"] = entry.pounds }
+        WCSession.default.transferUserInfo(fix)
+    }
 
     func sessionDidBecomeInactive(_ session: WCSession) {}
     func sessionDidDeactivate(_ session: WCSession) { session.activate() }
@@ -112,17 +137,9 @@ final class RecordingSync: NSObject, ObservableObject, WCSessionDelegate {
                 RecordingFiles.excludeFromBackup(destination)
             }
             session.transferUserInfo(["stored": name])
-            DispatchQueue.main.async { self.reload() }
+            DispatchQueue.main.async { HistoryStore.shared.importRecordings() }
         } catch {
             DispatchQueue.main.async { self.error = "Could not store recording. \(error.localizedDescription)" }
-        }
-    }
-
-    func reload() {
-        do {
-            files = try RecordingFiles.all().map(PhoneRecording.init).sorted { $0.date > $1.date }
-        } catch {
-            self.error = error.localizedDescription
         }
     }
     #endif

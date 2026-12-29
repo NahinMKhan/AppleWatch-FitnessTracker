@@ -1,7 +1,7 @@
 // Replays watch CSVs through the same engine the app uses. From the repo root:
 // W=watch-app/FitnessTracker/Watch
-// swiftc -O $W/{Recording,MotionNet,SetTracker,PersonalMemory,WorkoutEngine}.swift \
-//   watch-app/Tests/Workout/main.swift -o /tmp/workout-test
+// swiftc -O $W/{Recording,MotionNet,SetTracker,PersonalMemory,WorkoutEngine,SetLog}.swift \
+//   $W/../Exercises.swift watch-app/Tests/Workout/main.swift -o /tmp/workout-test
 // /tmp/workout-test $W/MotionNet.bin [set.csv …]
 import Foundation
 
@@ -52,6 +52,21 @@ precondition(SetTracker.rhythm(beats.map { SetTracker.Peak(frame: $0.0, height: 
 // Lower peaks halfway through each repetition are not repetitions.
 let halves = (0..<14).map { SetTracker.Peak(frame: 10 + 6 * $0, height: $0 % 2 == 0 ? 0.9 : 0.55) }
 precondition(SetTracker.rhythm(halves, .init()) == (0..<7).map { 10 + 12 * $0 })
+// A heavy set of two clear repetitions counts. One, or two vague ones, does not,
+// unless the same exercise came just before.
+func heavy(_ tracker: inout SetTracker, reps: Int, height: Float) -> Int? {
+    var found: Int?
+    for i in 0..<(20 * reps + 10) { _ = tracker.add(output(1, i % 20 == 19 && i < 20 * reps ? height : 0.05)) }
+    for _ in 0..<60 { if let s = tracker.add(output(0)) { found = s.reps.count } }
+    return found
+}
+var lifter = SetTracker()
+precondition(heavy(&lifter, reps: 2, height: 0.6) == nil && heavy(&lifter, reps: 1, height: 0.9) == nil)
+precondition(heavy(&lifter, reps: 2, height: 0.9) == 2 && heavy(&lifter, reps: 2, height: 0.6) == 2)
+var nameless = SetTracker.Tuning()
+nameless.other = 0
+var stray = SetTracker(tuning: nameless)
+precondition(heavy(&stray, reps: 3, height: 0.9) == nil && heavy(&stray, reps: 5, height: 0.9) == 5)
 // Movement without repetitions is not a set.
 for _ in 0..<100 { precondition(tracker.add(output(1)) == nil) }
 for _ in 0..<60 { precondition(tracker.add(output(0)) == nil) }
@@ -82,6 +97,51 @@ precondition(memory.examples["Dips"]!.count == PersonalMemory.limit)
 memory.learn("Dips", features: [.nan])
 precondition(memory.examples["Dips"]!.allSatisfy { !$0[0].isNaN })
 print("Personal memory checks passed")
+
+// The set log: guesses, corrections that settle other sets, weights and sets added by hand.
+func found(_ names: [(String, Double)], at time: Double, features: [Float] = [0], evidence: [Double] = [], reps: Int = 8) -> LoggedSet {
+    let d = DetectedSet(start: time, end: time + 20, repTimes: (0..<reps).map(Double.init),
+                        guesses: names.map { Guess(name: $0.0, probability: $0.1) }, evidence: evidence, features: features, samples: [])
+    return LoggedSet(found: d, start: Date(timeIntervalSince1970: time), end: Date(timeIntervalSince1970: time + 20))
+}
+var today = SetLog()
+let sure = found([("Squats", 0.95), ("Lunges", 0.05)], at: 0)
+precondition(sure.sure && !sure.needsCheck && sure.title == "Squats" && sure.reps == 8)
+let unsure = found([("Lat Rows", 0.5), ("Other", 0.3), ("Lat Pulldowns", 0.1), ("Dips", 0.05), ("Squats", 0.05)], at: 100)
+precondition(unsure.title == "Lat Rows?" && unsure.alternatives == ["Lat Pulldowns", "Dips"])
+let unnamed = found([("Other", 0.9), ("Dips", 0.1)], at: 200)
+precondition(unnamed.exercise == "Dips" && unnamed.needsCheck)
+precondition(found([], at: 0).exercise == "Exercise")
+today.add(sure, earlier: Load(weight: 135)); today.add(unsure, earlier: nil); today.add(unnamed, earlier: nil)
+precondition(today[sure.id]!.load == Load(weight: 135) && today[unsure.id]!.load == nil && today[unnamed.id]!.load == Load())
+precondition(today.unchecked == 2 && today.exercises.map(\.name) == ["Squats", "Lat Rows", "Dips"])
+today.rename(unsure.id, to: "Squats", earlier: Load(weight: 95))
+precondition(today.number(of: today[unsure.id]!) == 2 && today[unsure.id]!.load == Load(weight: 135) && today.unchecked == 1)
+today.rename(unsure.id, to: "Chest Flies", earlier: nil)
+precondition(today[unsure.id]!.load == Load(weight: 135)) // a confirmed set keeps a weight it already had
+let second = found([("Chest Flies", 0.9)], at: 300)
+today.add(second, earlier: nil)
+precondition(today[second.id]!.load == Load(weight: 135))
+precondition(today.setLoad(Load(weight: 40), for: second.id) == [second.id] && today[unsure.id]!.load == Load(weight: 135))
+today.setReps(-3, for: second.id); precondition(today[second.id]!.reps == 0)
+today.remove(second.id); precondition(today[second.id] == nil && today.sets.count == 3)
+var hand = SetLog([LoggedSet(byHand: "Leg Press", reps: 12, load: nil, at: .now), LoggedSet(byHand: "Leg Press", reps: 10, load: nil, at: .now)])
+precondition(hand.unchecked == 0 && hand.setLoad(Load(weight: 270), for: hand.sets[1].id).count == 2 && hand.sets[0].load?.weight == 270)
+// One answer settles a similar set but not a different one.
+var pair = SetLog()
+let names2 = ["Lat Rows", "Lat Pulldowns"], split = [log2(0.5), log2(0.5)].map { $0 * 0.6 }
+let twins = [0, 1].map { found([("Lat Rows", 0.5), ("Lat Pulldowns", 0.5)], at: Double($0) * 100, features: style, evidence: split) }
+let far = found([("Lat Rows", 0.5), ("Lat Pulldowns", 0.5)], at: 300, features: other, evidence: split)
+(twins + [far]).forEach { pair.add($0, earlier: nil) }
+var learned = PersonalMemory()
+learned.learn("Lat Pulldowns", features: style)
+pair.rename(twins[0].id, to: "Lat Pulldowns", earlier: Load(weight: 100))
+precondition(pair.recheck(memory: learned, names: names2) { _ in Load(weight: 90) } == [twins[1].id])
+precondition(pair[twins[1].id]!.exercise == "Lat Pulldowns" && pair[twins[1].id]!.load == Load(weight: 100))
+precondition(pair.unchecked == 1 && pair[far.id]!.needsCheck)
+let saved = try JSONDecoder().decode(LoggedSet.self, from: JSONEncoder().encode(pair.sets[0]))
+precondition(saved.exercise == "Lat Pulldowns" && saved.confirmed)
+print("Set log checks passed")
 
 func column(_ rows: [[Substring]], _ name: String) -> Int { rows[0].firstIndex { $0 == name }! }
 let dump = CommandLine.arguments.contains("--dump")

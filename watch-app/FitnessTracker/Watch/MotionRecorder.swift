@@ -6,6 +6,8 @@ import WatchKit
 
 @MainActor
 final class MotionRecorder: NSObject, ObservableObject {
+    static let shared = MotionRecorder()
+
     @Published private(set) var workout: Workout
     @Published private(set) var participants: [UUID]
     @Published private(set) var startedAt: Date?
@@ -57,8 +59,7 @@ final class MotionRecorder: NSObject, ObservableObject {
     func addExercise(_ raw: String) -> Bool {
         let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         let reserved = SetView.exercises + library.names + [AutoDetector.mode, "Walking", "Rest", "Other"]
-        guard (1...36).contains(name.count), name.first?.isLetter == true,
-              name.allSatisfy({ $0.isLetter || $0.isNumber || $0 == " " || $0 == "-" }),
+        guard Exercises.valid(name),
               !reserved.contains(where: { $0.localizedCaseInsensitiveCompare(name) == .orderedSame })
         else { return false }
         library.names.append(name)
@@ -66,7 +67,7 @@ final class MotionRecorder: NSObject, ObservableObject {
         return true
     }
 
-    override init() {
+    private override init() {
         let decoder = JSONDecoder()
         let current = defaults.data(forKey: "workout").flatMap { try? decoder.decode(Workout.self, from: $0) } ?? Workout()
         workout = current
@@ -139,6 +140,8 @@ final class MotionRecorder: NSObject, ObservableObject {
 
     func start(exercise: String, load: Load?, heartRate: Bool) {
         guard active == nil, pending == nil, !preparing else { return }
+        // Sets from another day belong to another workout.
+        if let last = workout.lastEnd, last.timeIntervalSinceNow < -3 * 60 * 60 { newWorkout(for: workout.participant) }
         guard !unreadableDraft else {
             message = "Previous set is unavailable. Unlock the watch and reopen the app to retry."
             return
@@ -322,8 +325,7 @@ final class MotionRecorder: NSObject, ObservableObject {
 
     /// Converts a set from a hands-free workout to the shared recording format.
     func recording(for set: LoggedSet, heartRate: Bool) -> Recording {
-        let name = set.exercise ?? "Other"
-        var result = Recording(id: set.id, workout: workout, exercise: name, load: set.load ?? Load(),
+        var result = Recording(id: set.id, workout: workout, exercise: set.exercise, load: set.load ?? Load(),
                                includeHeartRate: heartRate, start: set.start, uptime: set.detected.start)
         if set.load == nil { result.load = nil }
         result.end = set.end
@@ -332,8 +334,23 @@ final class MotionRecorder: NSObject, ObservableObject {
         result.autoDetected = true
         result.suggestedExercise = set.detected.guesses.first?.name
         result.labelConfirmed = set.confirmed
+        result.nameSure = set.sure
+        result.addedByHand = set.byHand
         result.trigger = "auto"
         return result
+    }
+
+    /// A name fixed on the phone teaches the watch like one fixed on the wrist.
+    func apply(correction id: UUID, exercise: String, pounds: Double?) async {
+        if let pounds { remember(Load(weight: pounds), for: exercise) }
+        if !SetView.exercises.contains(exercise) { _ = addExercise(exercise) }
+        let frame = WristFrame.current
+        guard let net = MotionNet.bundled(), let features = await Task.detached(operation: { () -> [Float]? in
+            guard let csv = try? String(contentsOf: RecordingFiles.url(id), encoding: .utf8) else { return nil }
+            return WorkoutEngine.features(of: Recording.samples(csv: csv), net: net, frame: frame)
+        }).value else { return }
+        memory = memory.matching(net.id)
+        memory.learn(exercise, features: features)
     }
 
     func finishLive(_ set: Recording) {

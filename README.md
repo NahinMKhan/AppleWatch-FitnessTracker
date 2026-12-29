@@ -6,8 +6,9 @@ offline from Apple Watch motion. The demo should take under three minutes.
 ## Status
 
 Start a workout once and lift. The watch finds each set, names the exercise,
-counts reps and times rest, all offline. It asks for a name only when it isn't
-sure. The paired iPhone receives CSVs and exports them through the share sheet.
+counts reps and times rest, all offline. When it isn't sure of a name it logs its
+best guess with a **?** and asks. Workouts can be saved to Apple Health. The paired
+iPhone keeps a workout history, shows progress per exercise and exports the raw CSVs.
 No wrist sensor is right every time. See [measured accuracy](ml/README.md#accuracy).
 
 ## Folder guide
@@ -30,9 +31,8 @@ watchOS 10 or newer simulator. The companion requires iOS 17 or newer.
 
 ## Digital Crown
 
-Turn the Crown on the setup screen to select Auto Detect, a lift, Rest or
-Walking. The green title is the active choice. In Auto Detect, tap **Start
-workout**. For a single lift, tap **Start set**.
+In **Data Collection**, turn the Crown on the setup screen to select a lift, Rest or
+Walking. The green title is the active choice. Tap **Start set**.
 Tap the title to browse in a wheel instead. In a wheel, rotate to a value
 and tap **Done** to apply it. Swipe back to cancel. The Crown scrolls the
 review and session screens and adjusts weight, reps, reps left and stop reason.
@@ -40,30 +40,54 @@ Pressing the Crown leaves the app. It does not confirm a selection.
 
 ## Hands-free workout
 
-1. Select **Auto Detect** and tap **Start workout**. Allow Motion and Workouts
-   when prompted.
+1. Tap **Start workout**, or ask Siri to start one. Allow Motion, Health and
+   notifications the first time.
 2. Lift. The exercise name and rep count appear after about four reps. Earlier
    reps in the set are included. The count can change by a rep as the rhythm
    becomes clear.
-3. Stop. About five seconds after the last rep the set is logged, the watch
-   taps and rest starts timing. A second tap marks the end of rest. Set the time
-   under **… → Rest alert**.
+3. Stop. About five seconds after the last rep the set is logged and rest starts
+   timing. Set the time under **… → Rest alert**.
 4. Swipe right and tap **End workout**. Check the sets, then tap **Save workout**.
 
 Nothing between start and end needs a tap. While resting you can correct the
-name, reps or weight. **Which exercise?** appears when the evidence is weak. Sets
-without a name aren't saved. Every name you pick or correct teaches the watch
-how you perform that exercise. Names you leave alone never do.
+name, reps or weight. The strong taps differ, so you don't need to look:
 
-Finished sets are kept on disk until you save, so a crash doesn't lose them.
-Weight can't be sensed, so the watch reuses your last weight for each lift.
-Heart rate recording disables taps.
+| Taps | Meaning |
+| --- | --- |
+| One | Set logged |
+| Two | Set logged with a best guess. Tap ✓ or the right name, on screen or in the notification |
+| Three | Rest is over |
+
+An unanswered guess stays in your workout with a **?**. You can settle it in the
+summary or later on the iPhone. Every name you pick, confirm or correct teaches the
+watch how you perform that exercise. Names you leave alone never do.
+
+- **Weight** can't be sensed, so the watch reuses your last weight for each lift.
+- **Leg press** and other lifts that keep the wrist still are added with **Add a set**.
+- **Heavy sets** of two or three clear reps are logged. Singles usually have to be added.
+- **Forgot to stop?** The watch asks after 15 quiet minutes. After 30 it ends and saves
+  the workout with the time of your last set.
+- **Crashes** don't lose sets. Finished sets are kept on disk until you save.
+
+Under **…** you can turn on a light tap for every rep, or turn off **Save to Apple
+Health**. Heart rate recording for CSVs disables the taps for reps.
 
 The network knows 28 exercises. Chest press variants share one name, as do other
 grips and machines that move the wrist the same way. Exercises that keep the wrist
 still, such as leg press, can't be detected.
 
 [Training, accuracy and limitations](ml/README.md)
+
+## iPhone
+
+**Workouts** lists every session with its sets, total weight and new bests. Tap a set
+to fix its name, reps or weight, or add a set you missed. Name fixes are sent back to
+the watch, which learns from them. **Progress** charts top weight, most reps or total
+weight for each exercise.
+
+**… → Recordings** holds the raw motion files. Exports include your corrections.
+Deleting the files there keeps your history. The watch removes its own copy 30 days
+after the phone confirms receiving it.
 
 ## Teach the watch
 
@@ -113,15 +137,14 @@ and raw motion still transfer to the paired phone.
 5. The set number advances per exercise. The session menu shows rest since
    the last saved lift ended. Time spent reviewing counts toward rest.
    Rest and Walking intervals don't reset it.
-6. The phone groups recordings by session. Tap a recording, **Export**
+6. On the phone, **… → Recordings** groups files by session. Tap a recording, **Export**
    beside a session, or **Export all**, then AirDrop to your Mac. Keep the
    original CSVs in `data/raw/`. The set menu shows pending deliveries
-   and offers retry or resend. Existing watch CSVs also sync. Originals
-   remain in the watch's Documents directory after phone receipt.
+   and offers retry or resend. Existing watch CSVs also sync.
 
 **Heart rate** is off by default. Enable it in the session menu and grant
 read access to include available HealthKit samples in the exported CSV.
-The session does not save a workout to Health. Readings may be sparse or
+Data Collection does not save a workout to Health. Readings may be sparse or
 absent. Switching participants turns this option off.
 
 Use physical paired devices for motion and WatchConnectivity file delivery.
@@ -143,8 +166,9 @@ files and drafts retain their original units.
 | `label`, `weight`, `unit`, `set_number` | Activity, external load and set within exercise |
 | `start_utc`, `end_utc`, `rest_s` | ISO timestamps and seconds since previous lift, blank for first lift |
 | `end_trigger` | manual, motion_gap, motion_error, workout_interrupted, workout_error, auto (found in a hands-free workout) or legacy background |
-| `recording_mode`, `suggested_exercise` | auto or collection and original model suggestion, if any. The label column holds the user-accepted exercise. Older files omit these fields. |
+| `recording_mode`, `suggested_exercise` | auto, collection or manual, and original model suggestion, if any. A manual set was added by hand and has one row without motion. The label column holds the user-accepted exercise. Older files omit these fields. |
 | `label_confirmed` | 1 if the person chose the name, 0 if an automatic name was never checked, blank in Data Collection |
+| `name_sure` | 1 if the watch was confident in an automatic name, 0 if it was guessing |
 | `completed_reps`, `reported_rir`, `stop_reason` | Set-level labels. Treat 5+ as a lower bound and unknown as missing |
 | `uptime_s`, `elapsed_s` | Core Motion timestamp and seconds since set start |
 | `ax_g` … `az_g`, `gx_rad_s` … `gz_rad_s` | User acceleration in g and rotation rate in rad/s |

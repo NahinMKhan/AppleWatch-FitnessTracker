@@ -1,8 +1,8 @@
 """Add labelled Apple Watch sets to the training data and locate their repetitions.
 
 usage: own.py all.pkl reps.pkl model.pt folder out-data.pkl out-reps.pkl
-folder holds CSVs exported by the app. Sets whose name was never confirmed are
-skipped. The label covers the whole file, so only the located repetitions count
+folder holds CSVs exported by the app. Sets whose name was never confirmed, or
+that were added by hand without motion, are skipped. The label covers the whole file, so only the located repetitions count
 as certain exercise.
 """
 import csv
@@ -19,7 +19,7 @@ def read(folder):
     for path in sorted(Path(folder).glob('*.csv')):
         with path.open() as f:
             row = next(csv.DictReader(f), None)
-        if not row or row.get('label') not in NAMES or row.get('label_confirmed') == '0':
+        if not row or row.get('label') not in NAMES or row.get('label_confirmed') == '0' or row.get('recording_mode') == 'manual':
             continue
         reps = int(row['completed_reps']) if (row.get('completed_reps') or '').isdigit() else -1
         x = watch_csv(path)

@@ -11,6 +11,7 @@ from model import Net
 RATE, STEP = 25, 4
 LIMIT = 100 * RATE
 LAG = 2
+SHARE = dict(ulift=.5)      # no gyroscope, which the watch does have
 LOOSE = ('applewatch', 'bigthree', 'own')    # labels include setup time
 
 
@@ -31,13 +32,14 @@ class Sampler:
                         r['active'][max(i, int(2 * ends[0] - ends[1])):ends[-1]] = 1
             r['beat'] = beat
         self.sets = [(r, s) for r in data for s in r['sets'] if s[1] - s[0] < LIMIT]
+        self.ends = [r['ends'].get(b) for r in data for b, s in enumerate(r['sets']) if s[1] - s[0] < LIMIT]
         # Balance exercises and sources without repeating rare sets endlessly.
         key = [(s[2], r['source']) for r, s in self.sets]
         kinds = {k: key.count(k) for k in set(key)}
         per = {}
         for k in kinds:
             per[k[0]] = per.get(k[0], 0) + min(kinds[k], 150) ** 0.5
-        w = np.array([min(kinds[k], 150) ** 0.5 / kinds[k] * min(1, 0.25 + per[k[0]] / 14) for k in key])
+        w = np.array([min(kinds[k], 150) ** 0.5 / kinds[k] * min(1, 0.25 + per[k[0]] / 14) * SHARE.get(k[1], 1) for k in key])
         self.weight = w / w.sum()
         idle = [r for r in data if (r['active'] == 0).sum() > 20 * RATE]
         self.idle = idle
@@ -84,18 +86,25 @@ class Sampler:
         if rng.random() < 0.22:
             x = self.quiet(int(rng.uniform(25, 70) * RATE))
             return self.augment(x, np.zeros(len(x), 'i1'), np.full(len(x), -1, 'i2'), 0, np.zeros(len(x), 'i1'))
-        r, (i, j, kind, reps, _) = self.sets[rng.choice(len(self.sets), p=self.weight)]
+        pick = rng.choice(len(self.sets), p=self.weight)
+        r, (i, j, kind, reps, _) = self.sets[pick]
         lo, hi = self.context(r, i, j) if r['source'] not in LOOSE else (i, j)
+        # Heavy sets are short and rare in the data. Stop some sets after a few repetitions.
+        ends, few = self.ends[pick], int(rng.integers(1, 6))
+        short = ends is not None and len(ends) > few and rng.random() < .15
+        if short:
+            hi = j = min(j, int(ends[few - 1] + rng.uniform(.1, .5) * RATE))
+            reps = few
         x = self.wear(r, r['x'][lo:hi])
         active = r['active'][lo:hi].copy()
         label = np.full(hi - lo, -1, 'i2')
         label[i - lo:j - lo] = kind
         beat = r['beat'][lo:hi]
-        if rng.random() < 0.35 or lo == i:
+        if short or rng.random() < 0.35 or lo == i:
             # Splice in real non-exercise from another recording. This makes
             # abrupt transitions that no single dataset contains enough of.
             q = self.quiet(int(rng.uniform(3, 20) * RATE))
-            before = rng.random() < .7
+            before = not short and rng.random() < .7
             parts = [q, x] if before else [x, q]
             x = self.fade(*parts)
             z, m = np.zeros(len(q), 'i1'), np.full(len(q), -1, 'i2')
