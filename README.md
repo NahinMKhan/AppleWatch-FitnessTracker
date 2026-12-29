@@ -5,14 +5,14 @@ offline from Apple Watch motion. The demo should take under three minutes.
 
 ## Status
 
-The watch records motion and set labels for reps-in-reserve (RIR) training.
-The paired iPhone receives CSVs and exports them through the share sheet.
-All 15 Auto Detect exercises show live rep estimates in either mode. Other rep counts and RIR are entered manually. Similar wrist movements can be hard to distinguish,
-especially during leg exercises when the wrist stays still.
+Start a workout once and lift. The watch finds each set, names the exercise,
+counts reps and times rest, all offline. It asks for a name only when it isn't
+sure. The paired iPhone receives CSVs and exports them through the share sheet.
+No wrist sensor is right every time. See [measured accuracy](ml/README.md#accuracy).
 
 ## Folder guide
 
-- `watch-app/` holds the Xcode project, iPhone app, watch app and bundled RecoFit and MM-Fit model.
+- `watch-app/` holds the Xcode project, iPhone app, watch app and the bundled motion network.
 - `ml/src/` holds Python training and export scripts.
 - `ml/notebooks/` holds exploratory notebooks.
 - `data/raw/` stores original recordings locally.
@@ -31,54 +31,52 @@ watchOS 10 or newer simulator. The companion requires iOS 17 or newer.
 ## Digital Crown
 
 Turn the Crown on the setup screen to select Auto Detect, a lift, Rest or
-Walking. The green title is the active choice. Tap **Start set** to record.
+Walking. The green title is the active choice. In Auto Detect, tap **Start
+workout**. For a single lift, tap **Start set**.
 Tap the title to browse in a wheel instead. In a wheel, rotate to a value
 and tap **Done** to apply it. Swipe back to cancel. The Crown scrolls the
 review and session screens and adjusts weight, reps, reps left and stop reason.
 Pressing the Crown leaves the app. It does not confirm a selection.
 
-## Auto Detect (beta)
+## Hands-free workout
 
-Start a set without choosing a lift. Perform one exercise per set and tap
-**End set** when finished. Allow about 7 seconds for the original four movements
-and 9 seconds for the other eleven, sometimes longer if the signal is ambiguous.
+1. Select **Auto Detect** and tap **Start workout**. Allow Motion and Workouts
+   when prompted.
+2. Lift. The exercise name and rep count appear after about four reps. Earlier
+   reps in the set are included. The count can change by a rep as the rhythm
+   becomes clear.
+3. Stop. About five seconds after the last rep the set is logged, the watch
+   taps and rest starts timing. A second tap marks the end of rest. Set the time
+   under **… → Rest alert**.
+4. Swipe right and tap **End workout**. Check the sets, then tap **Save workout**.
 
-- Original four: Bicep Curl, Lateral Raise, Shoulder Press, Overhead Tricep Extensions.
-- New: Squats, Lunges, Push Ups, Dumbbell Rows, Sit Ups, Jumping Jacks, Chest Press
-  (rack), Dips, Kettlebell Swings, Burpees and Russian Twists.
+Nothing between start and end needs a tap. While resting you can correct the
+name, reps or weight. **Which exercise?** appears when the evidence is weak. Sets
+without a name aren't saved. Every name you pick or correct teaches the watch
+how you perform that exercise. Names you leave alone never do.
 
-The last stable suggestion
-stays visible during rest. If there's no match, choose the exercise at review.
-Tap a suggested exercise to correct it. Weight and reps are optional in this mode.
-The watch counts all 15 movements from the start and enables taps after
-recognition without replaying earlier taps. Changing the label at review
-loads that exercise's estimate for complete sets. Confirm or edit the count.
-For taps from the first rep, select the exercise in Data Collection.
-Heart rate recording disables taps in both modes.
-Save confirms the label. Other movements may look similar, so check the guess.
+Finished sets are kept on disk until you save, so a crash doesn't lose them.
+Weight can't be sensed, so the watch reuses your last weight for each lift.
+Heart rate recording disables taps.
 
-Tap **Data Collection** to return to the full labeling flow below. From
-collection, turn the Crown back to **Auto Detect** at the top.
-The watch remembers the selected mode. Both modes work offline.
+The network knows 28 exercises. Chest press variants share one name, as do other
+grips and machines that move the wrist the same way. Exercises that keep the wrist
+still, such as leg press, can't be detected.
 
-[Training, validation and limitations](ml/README.md)
+[Training, accuracy and limitations](ml/README.md)
 
 ## Teach the watch
 
-Open **… → My exercises** to add a new name. Select it in Data Collection,
-record a set, check the reps, switch on **Teach watch** and save. Repeat with
-a second set. Use consistent technique and at least 10 seconds of movement.
-You can also teach existing exercises after correcting the label in Auto Detect.
-Use **Teach watch** on each example you want to contribute. Saving alone never
-trains on an unchecked guess.
+Open **… → My exercises** to add a new name. In a hands-free workout, pick that
+name for a set to teach it. Or select it in Data Collection, record a set of at
+least 10 seconds, check the reps, switch on **Teach watch** and save.
 
-The watch compares incoming motion with the closest two examples per label.
-It keeps up to six recent summaries per exercise per participant, locally.
-For custom exercises, confirmed counts help select a live counter from the eleven
-new profiles. The first estimate uses the row counter. Similar movements can
-still be confused and counting requires repeated wrist motion. **Forget examples**
-resets that participant's learning, preserving names and workouts. Saved workout
-CSVs including custom names and raw motion still transfer to the paired phone.
+The watch keeps up to six recent summaries per exercise per participant, locally,
+and compares each new set with the closest two. An app update with a new network
+starts this learning again. In Data Collection, confirmed counts help select a
+live counter for custom exercises. **Forget examples** resets that participant's
+learning, preserving names and workouts. Saved workout CSVs including custom names
+and raw motion still transfer to the paired phone.
 
 ## Data Collection
 
@@ -144,15 +142,17 @@ files and drafts retain their original units.
 | `participant_id`, `session_id`, `set_id` | UUIDs for grouping and deduplication |
 | `label`, `weight`, `unit`, `set_number` | Activity, external load and set within exercise |
 | `start_utc`, `end_utc`, `rest_s` | ISO timestamps and seconds since previous lift, blank for first lift |
-| `end_trigger` | manual, motion_gap, motion_error, workout_interrupted, workout_error or legacy background |
+| `end_trigger` | manual, motion_gap, motion_error, workout_interrupted, workout_error, auto (found in a hands-free workout) or legacy background |
 | `recording_mode`, `suggested_exercise` | auto or collection and original model suggestion, if any. The label column holds the user-accepted exercise. Older files omit these fields. |
+| `label_confirmed` | 1 if the person chose the name, 0 if an automatic name was never checked, blank in Data Collection |
 | `completed_reps`, `reported_rir`, `stop_reason` | Set-level labels. Treat 5+ as a lower bound and unknown as missing |
 | `uptime_s`, `elapsed_s` | Core Motion timestamp and seconds since set start |
 | `ax_g` … `az_g`, `gx_rad_s` … `gz_rad_s` | User acceleration in g and rotation rate in rad/s |
 | `gravity_x_g` … `gravity_z_g`, `qx` … `qw` | Gravity in g and Core Motion attitude quaternion |
 | `heart_rate_bpm`, `heart_rate_elapsed_s` | Latest available in-set pulse and its time. Repeated timestamps refer to one reading |
 
-Review interrupted sets before training. Keep the outcome columns and full
+Review interrupted sets before training. Don't train on names with
+`label_confirmed` 0. Reps in hands-free sets may also be uncorrected estimates. Keep the outcome columns and full
 set duration out of live prediction features. Split by session, or by
 participant when testing generalization to new lifters. Back up recordings
 separately from Git.

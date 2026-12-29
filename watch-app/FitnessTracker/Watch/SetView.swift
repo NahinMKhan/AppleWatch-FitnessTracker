@@ -6,7 +6,8 @@ struct SetView: View {
         "Tricep Extensions", "Lateral Raise", "Shoulder Press",
         "Lat Pulldowns", "Lat Rows", "Chest Press", "Bench Press",
         "Chest Flies", "Incline Chest Press", "Ab Crunches",
-        "Rear Delt Flies", "Pull Ups", "Squats"
+        "Rear Delt Flies", "Pull Ups", "Squats", "Deadlifts", "Front Raise",
+        "Skull Crushers", "Tricep Kickbacks", "Wall Balls", "Box Jumps"
     ] + RepCounters.additional.filter { !["Squats", "Chest Press"].contains($0) }
     private static let otherActivities = ["Rest", "Walking"]
 
@@ -20,7 +21,15 @@ struct SetView: View {
     @AppStorage("collectionExercise") private var selection = "Bicep Curl"
     @FocusState private var crownFocused: Bool
     @State private var sheet: Sheet?
-    @StateObject private var recorder = MotionRecorder()
+    @StateObject private var recorder: MotionRecorder
+    @StateObject private var live: LiveWorkout
+
+    init() {
+        let recorder = MotionRecorder()
+        _recorder = StateObject(wrappedValue: recorder)
+        _live = StateObject(wrappedValue: LiveWorkout(recorder: recorder))
+    }
+
     @Environment(\.scenePhase) private var phase
     @AppStorage("heartRate") private var heartRate = false
 
@@ -28,7 +37,9 @@ struct SetView: View {
 
     var body: some View {
         Group {
-            if recorder.preparing {
+            if live.phase != .idle {
+                LiveWorkoutView(workout: live, exercises: Self.exercises + recorder.library.names)
+            } else if recorder.preparing {
                 VStack {
                     ProgressView("Starting workout…")
                     Button("Cancel") { recorder.cancelStart() }
@@ -62,7 +73,7 @@ struct SetView: View {
             .recorderPage()
         }
         .onChange(of: phase) { _, phase in
-            if phase == .background && recorder.preparing { recorder.cancelStart() }
+            if phase == .background { recorder.cancelStart(); live.cancelStart() }
             if phase == .active { RecordingSync.shared.sendPending() }
         }
         .onChange(of: activities, initial: true) {
@@ -71,6 +82,9 @@ struct SetView: View {
         .alert("Recorder", isPresented: Binding(get: { recorder.message != nil }, set: { _ in recorder.message = nil })) {
             Button("OK") {}
         } message: { Text(recorder.message ?? "") }
+        .alert("Workout", isPresented: Binding(get: { live.message != nil }, set: { _ in live.message = nil })) {
+            Button("OK") {}
+        } message: { Text(live.message ?? "") }
     }
 
     private var activityIndex: Binding<Int> {
@@ -144,9 +158,9 @@ struct SetView: View {
                 .accessibilityLabel("Session settings")
             }
             .buttonStyle(.plain)
-            ActionButton(title: "Start set", icon: "play.fill") {
+            ActionButton(title: automatic ? "Start workout" : "Start set", icon: "play.fill") {
                 if automatic {
-                    recorder.start(exercise: AutoDetector.mode, load: nil, heartRate: heartRate)
+                    live.start(heartRate: heartRate)
                 } else if needsWeight {
                     sheet = .firstSet
                 } else {
@@ -178,7 +192,7 @@ struct SetView: View {
     private func progress(since start: Date) -> some View {
         VStack(spacing: 12) {
             VStack(spacing: 2) {
-                Text(automatic ? (recorder.detectedExercise ?? "Detecting…") : selection)
+                Text(selection)
                     .font(.subheadline.weight(.semibold))
                     .lineLimit(2)
                     .minimumScaleFactor(0.7)
@@ -198,8 +212,7 @@ struct SetView: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.65)
                 if recorder.liveReps == nil || recorder.count == 0 {
-                    Text(automatic ? ((recorder.count ?? 0) < 350 ? "Keep moving" : "Review after set") :
-                         (recorder.count ?? 0) == 0 ? "Waiting for motion…" : "\(recorder.count ?? 0) samples")
+                    Text((recorder.count ?? 0) == 0 ? "Waiting for motion…" : "\(recorder.count ?? 0) samples")
                         .font(.caption)
                         .monospacedDigit()
                         .foregroundStyle(.secondary)

@@ -60,6 +60,7 @@ struct WorkoutView: View {
     @ObservedObject private var sync = RecordingSync.shared
     @Environment(\.dismiss) private var dismiss
     @AppStorage("heartRate") private var heartRate = false
+    @AppStorage("restTarget") private var restTarget = 90
     @State private var newParticipant: UUID?
     @State private var custom = ""
     @State private var feedback = ""
@@ -98,20 +99,26 @@ struct WorkoutView: View {
                     Button("Add exercise") {
                         if recorder.addExercise(custom) {
                             custom = ""
-                            feedback = "Added. Select it in Data Collection and turn on Teach watch when saving two sets."
+                            feedback = "Added. Select it in Data Collection and turn on Teach watch when saving a set."
                         } else {
                             feedback = "Use a unique name starting with a letter, up to 36 letters, numbers, spaces or hyphens."
                         }
                     }
                     if !feedback.isEmpty { Text(feedback).font(.caption) }
-                    ForEach(recorder.library.examples.keys.sorted(), id: \.self) { name in
-                        Text("\(name) · \(recorder.library.examples[name]?.count ?? 0) sets").font(.caption)
+                    ForEach(recorder.memory.examples.keys.sorted(), id: \.self) { name in
+                        Text("\(name) · \(recorder.memory.examples[name]?.count ?? 0) sets").font(.caption)
                     }
-                    if !recorder.library.examples.isEmpty {
+                    if !recorder.memory.examples.isEmpty {
                         Button("Forget examples", role: .destructive) { forgetting = true }
                             .confirmationDialog("Clear learning for this participant? Names and workouts stay.", isPresented: $forgetting) {
                                 Button("Forget", role: .destructive) { recorder.forgetExamples() }
                             }
+                    }
+                }
+                Section("Rest alert") {
+                    Picker("Tap after", selection: $restTarget) {
+                        Text("Off").tag(0)
+                        ForEach([45, 60, 90, 120, 180, 240], id: \.self) { Text("\($0) s").tag($0) }
                     }
                 }
                 Section("Sensors") {

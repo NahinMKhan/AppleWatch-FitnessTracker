@@ -11,7 +11,6 @@ final class MotionRecorder: NSObject, ObservableObject {
     @Published private(set) var startedAt: Date?
     @Published private(set) var count: Int?
     @Published private(set) var liveReps: Int?
-    @Published private(set) var detectedExercise: String?
     @Published private(set) var pending: Recording?
     @Published private(set) var saving = false
     @Published var message: String?
@@ -29,11 +28,20 @@ final class MotionRecorder: NSObject, ObservableObject {
 
     @Published private(set) var library = ExerciseLibrary()
     private var profileKey: String { "library.v1.\(workout.participant)" }
+    private var memoryKey: String { "memory.v1.\(workout.participant)" }
+
+    /// Movements this participant confirmed during hands-free workouts.
+    @Published var memory = PersonalMemory() {
+        didSet { if memory != oldValue { defaults.set(try? JSONEncoder().encode(memory), forKey: memoryKey) } }
+    }
 
     private func loadLibrary() {
         library = defaults.data(forKey: profileKey).flatMap {
             try? JSONDecoder().decode(ExerciseLibrary.self, from: $0)
         } ?? ExerciseLibrary()
+        memory = defaults.data(forKey: memoryKey).flatMap {
+            try? JSONDecoder().decode(PersonalMemory.self, from: $0)
+        } ?? PersonalMemory()
     }
 
     private func storeLibrary() {
@@ -41,8 +49,8 @@ final class MotionRecorder: NSObject, ObservableObject {
     }
 
     func forgetExamples() {
-        library.examples.removeAll()
         library.errors.removeAll()
+        memory = PersonalMemory()
         storeLibrary()
     }
 
@@ -139,10 +147,6 @@ final class MotionRecorder: NSObject, ObservableObject {
             message = "Motion is unavailable. Recording did not start."
             return
         }
-        if exercise == AutoDetector.mode && RecoFitModel.bundled == nil {
-            message = "Auto Detect model unavailable. Use Data Collection."
-            return
-        }
         preparing = true
         let plan = Recording(workout: workout, exercise: exercise, load: load?.pounds, includeHeartRate: heartRate)
         request = plan
@@ -203,19 +207,16 @@ final class MotionRecorder: NSObject, ObservableObject {
             let g = motion.rotationRate
             let gravity = motion.gravity
             let q = motion.attitude.quaternion
-            let (n, reps, changed, prediction) = buffer.append(Sample(uptime: motion.timestamp, values: [
+            let (n, reps, changed) = buffer.append(Sample(uptime: motion.timestamp, values: [
                 a.x, a.y, a.z, g.x, g.y, g.z, gravity.x, gravity.y, gravity.z, q.x, q.y, q.z, q.w
             ]))
             if changed || n == 1 || n.isMultiple(of: 10) {
                 Task { @MainActor in
                     guard let self, self.active?.id == id, n > (self.count ?? 0) else { return }
                     self.count = n
-                    // Never replay buffered taps when a suggestion appears or changes.
-                    let same = self.detectedExercise == prediction
                     let tap = RepFeedback.shouldTap(previous: self.liveReps, current: reps,
-                                                    sameExercise: same,
+                                                    sameExercise: true,
                                                     heartRate: self.active?.includeHeartRate != false)
-                    if !same { self.detectedExercise = prediction }
                     if self.liveReps != reps { self.liveReps = reps }
                     if tap { WKInterfaceDevice.current().play(.click) }
                 }
@@ -230,7 +231,6 @@ final class MotionRecorder: NSObject, ObservableObject {
         let snapshot = capture?.snapshot()
         recording.samples = snapshot?.samples ?? []
         liveReps = nil
-        detectedExercise = nil
         capture = nil
         session?.end()
         session = nil
@@ -243,16 +243,7 @@ final class MotionRecorder: NSObject, ObservableObject {
             return
         }
         review = Review()
-        if recording.exercise == AutoDetector.mode {
-            recording.autoDetected = true
-            recording.suggestedExercise = snapshot?.prediction
-            if recording.trigger == "manual" { recording.estimatedReps = snapshot?.estimates }
-            if let label = recording.suggestedExercise {
-                recording.exercise = label
-                recording.number = workout.nextSet(for: label)
-                review.reps = recording.estimate(for: label)
-            }
-        } else if recording.trigger == "manual" {
+        if recording.trigger == "manual" {
             review.reps = snapshot?.estimates[recording.exercise]
         }
         pending = recording
@@ -300,17 +291,21 @@ final class MotionRecorder: NSObject, ObservableObject {
             try finish(recording)
             RecordingSync.shared.sendPending()
             if teach, !recording.incompleteMotion, recording.trigger == "manual" {
-                guard let model = RecoFitModel.bundled,
-                      library.teach(recording.exercise, samples: recording.samples, model: model) else {
+                let frame = WristFrame.current
+                guard let net = MotionNet.bundled(),
+                      let features = await Task.detached(operation: {
+                          WorkoutEngine.features(of: recording.samples, net: net, frame: frame)
+                      }).value else {
                     message = "Saved. For learning, record at least 7 seconds of movement."
                     return
                 }
+                memory = memory.matching(net.id)
+                memory.learn(recording.exercise, features: features)
                 if let reps = recording.review.reps {
                     library.calibrate(recording.exercise, samples: recording.samples, reps: reps)
                 }
                 storeLibrary()
-                message = library.examples[recording.exercise]?.count == 1
-                    ? "Saved. Teach one more set for personal detection." : "Saved and updated personal detection."
+                message = "Saved. The watch will recognize this movement in your next workout."
                 return
             }
             message = recording.incompleteMotion ? "Saved partial motion. Repeat the set for complete data." : "Saved \(recording.samples.count) samples on this watch."
@@ -323,6 +318,27 @@ final class MotionRecorder: NSObject, ObservableObject {
         workout.finish(set)
         persistWorkout()
         try discard()
+    }
+
+    /// Converts a set from a hands-free workout to the shared recording format.
+    func recording(for set: LoggedSet, heartRate: Bool) -> Recording {
+        let name = set.exercise ?? "Other"
+        var result = Recording(id: set.id, workout: workout, exercise: name, load: set.load ?? Load(),
+                               includeHeartRate: heartRate, start: set.start, uptime: set.detected.start)
+        if set.load == nil { result.load = nil }
+        result.end = set.end
+        result.samples = set.detected.samples
+        result.review.reps = set.reps
+        result.autoDetected = true
+        result.suggestedExercise = set.detected.guesses.first?.name
+        result.labelConfirmed = set.confirmed
+        result.trigger = "auto"
+        return result
+    }
+
+    func finishLive(_ set: Recording) {
+        workout.finish(set)
+        persistWorkout()
     }
 
     func discard() throws {
@@ -339,33 +355,26 @@ private final class SampleBuffer: @unchecked Sendable {
 
     private let exercise: String
     private var counters = RepCounters()
-    private var detector: AutoDetector?
 
     init(exercise: String, library: ExerciseLibrary) {
         counters.personal = library.profiles
         self.exercise = exercise
-        if exercise == AutoDetector.mode, let model = RecoFitModel.bundled {
-            detector = AutoDetector(model: model, library: library)
-        }
     }
 
-    func append(_ sample: Sample) -> (Int, Int?, Bool, String?) {
+    func append(_ sample: Sample) -> (Int, Int?, Bool) {
         lock.lock()
         defer { lock.unlock() }
         samples.append(sample)
-        let previous = detector?.suggestion
-        let before = counters[previous ?? exercise]
-        if detector != nil || before != nil { counters.add(sample) }
-        detector?.update(samples)
-        let prediction = detector?.suggestion
-        let reps = counters[prediction ?? exercise]
-        return (samples.count, reps, previous != prediction || before != reps, prediction)
+        let before = counters[exercise]
+        if before != nil { counters.add(sample) }
+        let reps = counters[exercise]
+        return (samples.count, reps, before != reps)
     }
 
-    func snapshot() -> (samples: [Sample], estimates: [String: Int], prediction: String?) {
+    func snapshot() -> (samples: [Sample], estimates: [String: Int]) {
         lock.lock()
         defer { lock.unlock() }
-        return (samples, counters.estimates, detector?.suggestion)
+        return (samples, counters.estimates)
     }
 }
 
