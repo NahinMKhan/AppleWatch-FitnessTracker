@@ -30,7 +30,8 @@ struct LoggedSet: Identifiable, Codable {
         let old = [before].compactMap { $0 }.filter { $0 != exercise && $0 != "Exercise" }
         var likely = Dictionary(uniqueKeysWithValues: detected.guesses.map { ($0.name, $0.probability) })
         for guess in detected.guesses {
-            if let name = Exercises.alike[guess.name], likely[name] == nil { likely[name] = 0.1 * guess.probability }
+            // Once there is a history, a tenth would never beat what this person has done before.
+            if let name = Exercises.alike[guess.name], likely[name] == nil { likely[name] = (known.isEmpty ? 0.1 : 0.3) * guess.probability }
         }
         let ranked = likely.filter { $0.key != "Other" && $0.key != exercise && !old.contains($0.key) }
             .map { ($0.key, $0.value * (known[$0.key] == nil ? 1 : 3)) }

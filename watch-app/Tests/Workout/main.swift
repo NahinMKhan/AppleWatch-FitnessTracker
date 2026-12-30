@@ -287,7 +287,9 @@ precondition(first(nil, curling) == ("Bicep Curl", false) && first(20, curling) 
 precondition(first(95, curling) == ("Hammer Curl", true) && first(160, curling) == ("Reverse Curl", true))    // asked about once
 precondition(first(20, curling, raised: true) == ("Bicep Curl", false))                       // a preacher bench
 precondition(first(145, [0.75, 0.2, 0.01, 0.04], raised: true).name == "Tricep Pushdowns")     // the hand starts up at the cable
-precondition(first(35, [0.2, 0.02, 0.7, 0.08]).name == "Bicep Curl" && first(-60, [0.2, 0.02, 0.7, 0.08]).name == "Skull Crushers")
+let lying = [0.2, 0.02, 0.7, 0.08]             // an angled bar, a straight one, and a thumb that points up
+precondition(first(-60, lying).name == "Skull Crushers" && first(5, lying).name == "Skull Crushers" && first(95, lying).name == "Hammer Curl")
+precondition(first(45, curling) == ("Bicep Curl", false))      // half-turned dumbbells
 precondition(first(10, [0.01, 0.01, 0.01, 0.97]).name == "Lat Pulldowns")                     // no say about the rest
 // One answer is enough, and whoever calls it a bicep curl is believed.
 var hammer = PersonalMemory(), plain = PersonalMemory()
@@ -306,7 +308,8 @@ func found(_ names: [(String, Double)], at time: Double, features: [Float] = [0]
 }
 // Names the network can't say are offered beside the one it says instead, unless others are likelier.
 let crunch = found([("Lat Pulldowns", 0.7), ("Lat Rows", 0.06), ("Chest Press", 0.05)], at: 0)
-precondition(crunch.alternatives() == ["Cable Crunches", "Lat Rows"] && crunch.alternatives(known: ["Lat Rows": 1, "Chest Press": 1]) == ["Lat Rows", "Chest Press"])
+precondition(crunch.alternatives() == ["Cable Crunches", "Lat Rows"] && crunch.alternatives(known: ["Lat Rows": 1, "Chest Press": 1]) == ["Cable Crunches", "Lat Rows"])
+precondition(found([("Lat Pulldowns", 0.5), ("Lat Rows", 0.2), ("Chest Press", 0.15)], at: 0).alternatives(known: ["Lat Rows": 1, "Chest Press": 1]) == ["Lat Rows", "Chest Press"])
 precondition(found([("Bicep Curl", 0.4), ("Lat Rows", 0.3), ("Dips", 0.2)], at: 0).alternatives() == ["Lat Rows", "Dips"])
 precondition(Exercises.alike.allSatisfy { Exercises.all.contains($0.key) && Exercises.all.contains($0.value) })
 // Sets saved before the grip was kept can still be read.

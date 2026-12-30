@@ -12,12 +12,12 @@ import numpy as np
 MOST = 3.0                   # log odds a wrong grip takes off at most, about 20 to 1
 SLOPE = 7.0                  # degrees per unit of log odds
 LEAST = 10                   # frames, 1.6 s
-THUMB_UP, PALM_DOWN = 57.0, 120.0    # where one curl becomes another
+THUMB_UP, PALM_DOWN = 65.0, 120.0    # where one curl becomes another. Half-turned dumbbells are near 45
 BLUR = 5.0                   # degrees
 CLEAR = 2.5                  # log odds between curls. A new name stays below 95%, so it is asked about once
 # The usual turn of the forearm, and how far from it is still normal.
 USUAL = {'Bicep Curl': (95, 130), 'Tricep Pushdowns': (155, 75), 'Lateral Raise': (155, 75),
-         'Skull Crushers': (-90, 60), 'Overhead Tricep Extensions': (-90, 60)}
+         'Skull Crushers': (-45, 105), 'Overhead Tricep Extensions': (-45, 105)}      # palm up with a straight bar
 
 
 def grip(gravity, reps):

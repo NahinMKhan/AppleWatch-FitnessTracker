@@ -40,13 +40,13 @@ struct Grip: Codable, Equatable {
     static let most = 3.0           // log odds a wrong grip takes off at most, about 20 to 1
     static let slope = 7.0          // degrees per unit of log odds
     static let least = 10           // frames, 1.6 s
-    static let thumbUp = 57.0, palmDown = 120.0     // where one curl becomes another
+    static let thumbUp = 65.0, palmDown = 120.0     // where one curl becomes another
     static let blur = 5.0           // degrees
     static let clear = 2.5          // log odds between curls. A new name stays below 95%, so it is asked about once
     /// The usual turn of the forearm, and how far from it is still normal.
     static let usual: [(name: String, turn: Double, spread: Double)] = [
         ("Bicep Curl", 95, 130), ("Tricep Pushdowns", 155, 75), ("Lateral Raise", 155, 75),
-        ("Skull Crushers", -90, 60), ("Overhead Tricep Extensions", -90, 60)
+        ("Skull Crushers", -45, 105), ("Overhead Tricep Extensions", -45, 105)    // palm up with a straight bar
     ]
 
     let turn: Double                // degrees: 0 palm up, 90 thumb up, 180 palm down, 270 or -90 thumb down

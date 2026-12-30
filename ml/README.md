@@ -176,6 +176,9 @@ hands-free workout and prints what the watch would have logged.
 
 - Different exercises can move the wrist the same way. An incline dumbbell press
   looks like a shoulder press until the watch has learned yours.
+- The turn of the forearm assumes the watch sits on the back of the wrist. Worn on the inside,
+  curls and pushdowns are asked about more often. The angle for hammer curls rests on two labeled
+  sets and unlabeled thumb-up curls in MM-Fit, and reverse curls have no real example yet.
 - Exercises that keep the wrist still, such as leg press or planks, are not detected.
 - Counts are most often off by one at the first or last rep, where getting into
   position looks like a rep.
