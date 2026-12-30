@@ -74,7 +74,7 @@ precondition(counted((0..<12).map { (5000 + 12 * $0, 0.9) }, cycle: 12).count ==
 // After an interruption, the next set starts after the one before it.
 var cut = SetTracker(), halves: [(start: Int, end: Int, reps: [Int])] = []
 for _ in 0..<2 {
-    for i in 0..<120 { _ = cut.add(output(1, i % 20 == 10 ? 0.9 : 0.05)) }
+    for i in 0..<131 { _ = cut.add(output(1, i % 20 == 10 ? 0.9 : 0.05)) }     // cut off at the top of a seventh
     let set = cut.interrupt()!
     halves.append((set.start, cut.end, set.reps))
 }

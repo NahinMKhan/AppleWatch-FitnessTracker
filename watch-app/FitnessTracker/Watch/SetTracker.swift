@@ -120,7 +120,7 @@ struct SetTracker {
 
     /// Motion stopped, so nothing before now belongs to the next set.
     mutating func interrupt() -> Open? {
-        defer { earliest = time + 1 }
+        defer { earliest = time + 1; (before, newest) = (0, 0) }
         return close()
     }
 
