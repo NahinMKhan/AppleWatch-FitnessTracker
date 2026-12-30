@@ -154,7 +154,7 @@ class Tracker:
         if s is None and self.p >= c.on:
             # The smoothed probability crosses late, so the first repetitions
             # have often been seen already.
-            s = self.current = Set(max(0, self.t - round(c.back / HOP)), Rhythm(c), score=np.zeros(self.classes))
+            s = self.current = Set(max(self.earliest, self.t - round(c.back / HOP)), Rhythm(c), score=np.zeros(self.classes))
             for frame, height in self.recent:
                 if frame >= max(self.earliest, self.t - round(c.far / HOP)):
                     self.extend(s, frame, height)
@@ -185,6 +185,7 @@ class Tracker:
         s.reps = [s.rhythm.frames[i] for i in pick]
         if len(s.reps) > 1:                     # the first repetition began about one repetition earlier
             s.start = min(s.start, max(self.earliest, 2 * s.reps[0] - s.reps[1]))
+        self.last = max(self.last, s.reps[-1])
         self.earliest = self.last + 1
         if s.confirmed < 0 and self.short(s, min(s.rhythm.heights[i] for i in pick), evidence):
             s.confirmed = self.t

@@ -58,7 +58,7 @@ struct SetTracker {
 
     private var far: Int { Int((tuning.far / Self.hop).rounded()) }
     /// No set, open or still to come, starts before this frame.
-    var oldest: Int { min(open?.start ?? time, time - far) - tuning.reach }
+    var oldest: Int { (open?.start ?? time) - far - tuning.reach }
 
     /// Height of the previous frame if it was a local maximum.
     private mutating func peak(_ p: Float) -> Float? {
@@ -75,7 +75,7 @@ struct SetTracker {
         if open == nil && level >= tuning.on {
             // The smoothed probability crosses late, so the first repetitions
             // have often been seen already.
-            open = Open(start: max(0, time - Int((tuning.back / Self.hop).rounded())),
+            open = Open(start: max(earliest, time - Int((tuning.back / Self.hop).rounded())),
                         score: Array(repeating: 0, count: o.names.count),
                         features: Array(repeating: 0, count: o.features.count))
             for p in recent where p.frame >= max(earliest, time - far) { open!.rhythm.add(p, track, tuning) }
@@ -110,11 +110,18 @@ struct SetTracker {
         if peaks.count > 1 {        // the first repetition began about one repetition earlier
             set.start = min(set.start, max(earliest, 2 * set.reps[0] - set.reps[1]))
         }
+        end = max(end, set.reps.last!)
         earliest = end + 1
         guard set.confirmed || short(set, lowest: peaks.map(\.height).min()!, evidence) else { return nil }
         set.confirmed = true
         previous = name(set)
         return set
+    }
+
+    /// Motion stopped, so nothing before now belongs to the next set.
+    mutating func interrupt() -> Open? {
+        defer { earliest = time + 1 }
+        return close()
     }
 
     private func name(_ set: Open) -> Int? { set.score.indices.max { set.score[$0] < set.score[$1] } }

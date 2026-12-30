@@ -190,7 +190,7 @@ final class WorkoutEngine {
 
     func finish() -> DetectedSet? {
         live = Live()
-        return tracker.close().map(finish)
+        return tracker.interrupt().map(finish)
     }
 
     /// Summary of one labelled set, for teaching from Data Collection.
