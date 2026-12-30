@@ -106,7 +106,8 @@ for rate in [10.0, 20, 25, 40, 49.75, 100, 200] {
     precondition((980...1000).contains(count), "\(rate) Hz gave \(count)")
 }
 var gaps = Steady()
-precondition(gaps.add(0, [1])! == [[1]] && gaps.add(0, [1])! == [] && gaps.add(3, [1]) == nil && gaps.add(3.02, [2])! == [[2]])
+precondition(gaps.add(0, [1])! == [[1]] && gaps.add(0, [1])! == [] && gaps.add(6, [1]) == nil && gaps.add(6.02, [2])! == [[2]])
+precondition((148...150).contains(gaps.add(9.02, [2])!.count))
 
 // Calm seconds with the arm pointing up hint at the other wrist. Sets and movement do not count.
 func rest(_ x: Float, seconds: Int, level: Float = 0, shake: Float = 0, _ check: inout WristCheck) {

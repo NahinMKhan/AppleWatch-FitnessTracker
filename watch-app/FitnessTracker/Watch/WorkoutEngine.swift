@@ -32,7 +32,8 @@ struct WristFrame {
 /// Motion delivers. Samples that arrive on time pass through unchanged.
 struct Steady {
     static let step = 0.0201            // what the watch delivers for a 0.02 s request
-    static let bridge = 0.5             // longest gap worth filling
+    static let bridge = 5.0             // longest gap worth filling, so that a restarted sensor doesn't cost a set
+    static let twice = 0.5              // how far back a sample still counts as delivered before
     private var last: (time: Double, x: [Float])?
     private var next = 0.0
 
@@ -44,7 +45,7 @@ struct Steady {
             return [x]
         }
         let gap = time - old.time
-        if gap <= 0 && gap > -Self.bridge { return [] }     // delivered twice
+        if gap <= 0 && gap > -Self.twice { return [] }
         guard (0..<Self.bridge).contains(gap) else {
             last = nil
             return nil
@@ -143,15 +144,18 @@ final class WorkoutEngine {
         // One value that is not a number would silence the tracker for the rest of the workout.
         guard sample.uptime.isFinite, sample.values.allSatisfy(\.isFinite) else { return nil }
         guard let input = steady.add(sample.uptime, frame.input(sample)) else {
-            // After a gap, the network's memory of what came before no longer fits.
-            let gap = sample.uptime - (samples.last?.uptime ?? sample.uptime)
+            // After a long gap, the network's memory of what came before no longer fits.
+            let set = finish()
             net.reset()
             samples.append(sample)
-            return abs(gap) >= tracker.tuning.quiet ? finish() : nil
+            return set
         }
         samples.append(sample)
         var result: DetectedSet?
-        for x in input { if let set = step(x, at: sample.uptime) { result = set } }
+        for (i, x) in input.enumerated() {
+            let ago = Double(input.count - 1 - i) * Steady.step
+            if let set = step(x, at: sample.uptime - ago) { result = set }
+        }
         return result
     }
 
