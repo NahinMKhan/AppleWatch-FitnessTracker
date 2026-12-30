@@ -30,6 +30,9 @@ final class LiveWorkout: ObservableObject {
     @Published private(set) var live = WorkoutEngine.Live()
     @Published private(set) var liveStart: Date?
     @Published private(set) var restStart: Date?
+    @Published private(set) var restOver = false
+    /// Sets in the workout that was just saved, until the next one starts.
+    @Published private(set) var saved: Int?
     @Published private(set) var startedAt: Date?
     @Published private(set) var endedAt: Date?
     /// Set while no motion arrives. The screen must say so instead of showing a rest timer.
@@ -53,6 +56,7 @@ final class LiveWorkout: ObservableObject {
     private var includeHeartRate = false
     private var stopping: Task<Void, Never>?
     private var attempt = UUID()
+    private var lastFound: UUID?
 
     private var defaults: UserDefaults { .standard }
     private var saveToHealth: Bool { defaults.object(forKey: "saveToHealth") as? Bool ?? true }
@@ -183,12 +187,15 @@ final class LiveWorkout: ObservableObject {
         live = .init()
         liveStart = nil
         restStart = nil
+        lastFound = nil
     }
 
     private func beginMotion(resuming: Bool) {
         guard phase == .starting, let stream else { return }
         phase = .running
         endedAt = nil
+        saved = nil
+        WKInterfaceDevice.current().play(.start)
         if resuming {
             startedAt = health?.startDate ?? log.sets.first?.start ?? Date()
         } else {
@@ -222,11 +229,33 @@ final class LiveWorkout: ObservableObject {
         guard phase == .running else { return }
         // Haptics disturb the pulse sensor, so stay quiet while it is recorded for the CSV.
         if repTaps, new.reps > live.reps, !includeHeartRate { Taps.rep() }
+        let old = live
         if live != new { live = new }
         let start = new.start.map(date)
         if (start == nil) != (liveStart == nil) { liveStart = start }
         if start != nil { restAlert?.cancel(); restStart = nil }
         if let done { add(done) }
+        followOtherArm(from: old, to: new, closed: done != nil)
+    }
+
+    /// Rest begins once both arms are done.
+    private func followOtherArm(from old: WorkoutEngine.Live, to new: WorkoutEngine.Live, closed: Bool) {
+        let began = new.otherArm && (closed || !old.otherArm)
+        let ended = new.otherArmEnd != nil && (closed || new.otherArmEnd != old.otherArmEnd)
+        guard let id = lastFound, let set = log[id] else { return }
+        if began || ended {
+            diary?.event(began ? "other arm" : "other arm done")
+            if log.noticeOtherArm(after: id) { store(id) }
+            guard log[id].map(isEachSide) == true else { return }       // the person said it wasn't so
+            if began {
+                restAlert?.cancel()
+                restStart = nil
+            } else {
+                beginRest(from: max(set.end, date(new.otherArmEnd!)))
+            }
+        } else if old.otherArm && !new.otherArm && !closed && restStart == nil && new.start == nil {
+            beginRest(from: set.end)        // the sensors paused, so its end is unknown
+        }
     }
 
     private func date(_ uptime: Double) -> Date {
@@ -235,13 +264,16 @@ final class LiveWorkout: ObservableObject {
 
     private func add(_ found: DetectedSet) {
         let set = LoggedSet(found: found, start: date(found.start), end: date(found.end))
+        // The same question twice in a row needs one strong tap, and one answer settles both.
+        let asked = log.sets.last.map { $0.needsCheck && $0.exercise == set.exercise } ?? false
         log.add(set, earlier: recorder.load(for: set.exercise))
         store(set.id)
+        lastFound = set.id
         stream?.previous = set.sure ? set.exercise : stream?.previous
         beginRest(from: set.end)
         guard phase == .running else { return }
         Alerts.shared.stillLifting()
-        if set.needsCheck {
+        if set.needsCheck && !asked {
             Taps.check.play()
             Alerts.shared.ask(about: set, names: suggestions(for: set))
         } else {
@@ -252,14 +284,29 @@ final class LiveWorkout: ObservableObject {
     private func beginRest(from end: Date) {
         restStart = end
         restAlert?.cancel()
-        let target = restTarget
-        guard target > 0 else { return }
+        let target = log.sets.last.map { restTarget(for: $0.exercise) } ?? restTarget
+        let left = Double(target) + end.timeIntervalSinceNow
+        restOver = target > 0 && left <= 0
+        guard target > 0, left > 0 else { return }
         // The workout session keeps the app running, so a plain timer is enough.
         restAlert = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(max(0, Double(target) + end.timeIntervalSinceNow)))
+            try? await Task.sleep(for: .seconds(left))
             guard !Task.isCancelled, let self, self.restStart != nil else { return }
+            self.restOver = true
             Taps.restOver.play()
         }
+    }
+
+    /// Seconds of rest before the alert. An exercise can have its own.
+    func restTarget(for exercise: String) -> Int {
+        (defaults.dictionary(forKey: "restTargets") as? [String: Int])?[exercise] ?? restTarget
+    }
+
+    func setRestTarget(_ seconds: Int, for exercise: String) {
+        var all = defaults.dictionary(forKey: "restTargets") as? [String: Int] ?? [:]
+        all[exercise] = seconds
+        defaults.set(all, forKey: "restTargets")
+        if let restStart { beginRest(from: restStart) }
     }
 
     /// Forgetting to end a workout should not drain the battery or spoil its length.
@@ -364,12 +411,21 @@ final class LiveWorkout: ObservableObject {
                 log.recheck(memory: recorder.memory, names: names) { [recorder] in recorder.load(for: $0) }.forEach(store)
             }
         }
-        if id == log.sets.last?.id { stream?.previous = name }
+        if set.loadTyped == true, let load = set.load { recorder.remember(load, for: name) }
+        if id == log.sets.last?.id {
+            stream?.previous = name
+            if let restStart { beginRest(from: restStart) }     // this exercise may need another rest
+        }
         Alerts.shared.answered(id)
     }
 
     /// Other likely names, best first. Exercises from earlier workouts come up sooner.
     func suggestions(for set: LoggedSet) -> [String] { set.alternatives(known: recorder.done) }
+
+    /// What this set of the exercise was in the workout before.
+    func lastTime(_ name: String, set number: Int, unit: Bool = true) -> String? {
+        PastSet.lastTime(recorder.past[name] ?? [], set: number, unit: unit)
+    }
 
     /// Exercises from earlier workouts, most frequent first.
     var familiar: [String] { recorder.done.sorted { ($0.value, $1.key) > ($1.value, $0.key) }.map(\.key) }
@@ -379,19 +435,24 @@ final class LiveWorkout: ObservableObject {
         store(id)
     }
 
-    /// One arm at a time. Remembered for the exercise, because most people always do it the same way.
+    /// One arm at a time. The choice is remembered for the next sets of the exercise.
     var eachSide: Set<String> { recorder.eachSide }
-    func isEachSide(_ set: LoggedSet) -> Bool { eachSide.contains(set.exercise) }
+    func isEachSide(_ set: LoggedSet) -> Bool { set.eachSide ?? eachSide.contains(set.exercise) }
     func toggleEachSide(_ set: LoggedSet) {
-        objectWillChange.send()
-        recorder.eachSide.formSymmetricDifference([set.exercise])
+        let on = !isEachSide(set)
+        log.setEachSide(on, for: set.id, usual: eachSide.contains(set.exercise)).forEach(store)
+        if !set.needsCheck {
+            if on { recorder.eachSide.insert(set.exercise) } else { recorder.eachSide.remove(set.exercise) }
+        }
+        if !on, phase == .running, restStart == nil, liveStart == nil, set.id == lastFound { beginRest(from: set.end) }
     }
 
     func confirm(_ id: UUID) { if let set = log[id] { rename(id, to: set.exercise) } }
 
     func setLoad(_ load: Load, for id: UUID) {
         log.setLoad(load, for: id).forEach(store)
-        if let name = log[id]?.exercise { recorder.remember(load, for: name) }
+        // Under a guess it could end up with the wrong exercise. Renaming passes it on.
+        if let set = log[id], !set.needsCheck { recorder.remember(load, for: set.exercise) }
     }
 
     func setReps(_ reps: Int, for id: UUID) {
@@ -425,6 +486,7 @@ final class LiveWorkout: ObservableObject {
         source.stop()
         phase = .summary
         endedAt = date ?? Date()
+        WKInterfaceDevice.current().play(.stop)
         if let last = stream?.finish() { add(last) }
         closeFiles()
         stopSensing()
@@ -438,7 +500,7 @@ final class LiveWorkout: ObservableObject {
         saving = true
         defer { saving = false }
         await stopping?.value
-        let names = Set(log.sets.filter { !$0.needsCheck }.map(\.exercise))     // never from unanswered guesses
+        let past = log.past, count = log.sets.count
         do {
             for set in log.sets {
                 let recording = recorder.recording(for: set, heartRate: includeHeartRate)
@@ -458,10 +520,11 @@ final class LiveWorkout: ObservableObject {
                     message = "Your sets are saved, but Apple Health didn't accept the workout."
                 }
             }
-            recorder.remember(done: names)
+            recorder.remember(past)
             await closing?.value
             RecordingFiles.finishWorkouts()
             close()
+            if count > 0 { saved = count; WKInterfaceDevice.current().play(.success) }
             RecordingSync.shared.sendPending()
         } catch {
             message = "Could not save every set. Try again. \(error.localizedDescription)"

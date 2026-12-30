@@ -10,7 +10,7 @@ struct SetTracker {
         var back = 5.0               // seconds a set starts before it opens
         var far = 20.0               // seconds before a set opens in which its repetitions may lie
         var floor: Float = 0.1       // smallest peak worth considering as a repetition
-        var bias = 0.7               // evidence added to each peak
+        var bias = 0.85              // evidence added to each peak
         var steady = 5.0             // penalty for an uneven tempo
         var alike = 2.0              // evidence for two cycles in a row that move the same way
         var level = 0.5              // share of the set's usual height that moves the bar for a peak
@@ -27,9 +27,19 @@ struct SetTracker {
         var again: Float = 0.5       // smallest peak when it repeats the previous exercise
         var sure = 0.6               // probability its name needs
         var other: Int?              // index of the name for unknown exercises
+        var check = 5                // repetitions a set needs before its first and last one are checked
+        var doubt = 3.4              // evidence that one is not a repetition, before looking at them
+        var alive = 3.0              // taken off by the set probability during the first
+        var match = (first: 3.0, last: 2.7)     // by how much they move like the others
+        var height = (first: 0.65, last: 0.8)   // and by their peaks, against the usual one
+        var stretch = [0.75, 1, 1.3, 1.7]       // lengths to try, in usual repetitions
+        var close = (kept: 1.0, dropped: 0.5)   // margins that leave the count in doubt
     }
 
-    struct Peak { let frame: Int; let height: Float }
+    struct Peak {
+        let frame: Int, height: Float
+        var odds: Double { log(Double(height) / (1 - Double(height) + 1e-4)) }
+    }
 
     struct Open {
         var start: Int
@@ -39,6 +49,7 @@ struct SetTracker {
         var features: [Double]
         var weight = 0.0
         var confirmed = false
+        var lean = 0            // -1 or 1 when there may be one repetition fewer or more
     }
 
     static let hop = 8.0 / 50
@@ -70,7 +81,7 @@ struct SetTracker {
     mutating func add(_ o: MotionNet.Output) -> Open? {
         time += 1
         level += tuning.smooth * (o.active - level)
-        track.add(o.motion, keep: far + 2 * tuning.reach)
+        track.add(o.motion, o.active, keep: open == nil ? far + 2 * tuning.reach : nil)
         let top = peak(o.rep)
         if open == nil && level >= tuning.on {
             // The smoothed probability crosses late, so the first repetitions
@@ -115,7 +126,31 @@ struct SetTracker {
         guard set.confirmed || short(set, lowest: peaks.map(\.height).min()!, evidence) else { return nil }
         set.confirmed = true
         previous = name(set)
+        let checked = edges(peaks)
+        (set.reps, set.lean) = (checked.peaks.map(\.frame), checked.lean)
         return set
+    }
+
+    /// The repetitions without a movement into or out of position that was taken for the first or last one.
+    /// That can only be told once the others show what a repetition of this set looks like.
+    private func edges(_ peaks: [Peak]) -> (peaks: [Peak], lean: Int) {
+        guard peaks.count >= tuning.check else { return (peaks, 0) }
+        func median(_ x: [Double]) -> Double { let s = x.sorted(), n = s.count; return (s[(n - 1) / 2] + s[n / 2]) / 2 }
+        let at = peaks.map { Double($0.frame) }, n = at.count
+        let gap = median(zip(at.dropFirst(), at).map { $0 - $1 }), usual = median(peaks.map(\.odds))
+        let shape = track.usual(at.dropLast(), tuning.points)
+        guard shape.contains(where: { ($0 * $0).sum() > 0.001 }) else { return (peaks, 0) }     // a still wrist tells nothing
+        func match(_ place: (Double) -> (Double, Double)) -> Double {
+            tuning.stretch.map { let (a, b) = place(gap * $0); return track.match(shape, a, b) }.max()!
+        }
+        let begin = max(0, Int(at[0] - min(1.5 * gap, at[1] - at[0])))
+        let first = tuning.alive * track.alive(begin, peaks[0].frame)
+            + tuning.match.first * match { (at[0] - $0, at[0]) } + tuning.height.first * (peaks[0].odds - usual)
+        let last = tuning.match.last * match { (at[n - 2], at[n - 2] + $0) } + tuning.height.last * (peaks[n - 1].odds - usual)
+        let spare = first + last - tuning.doubt
+        if spare >= 0 { return (peaks, spare < tuning.close.kept ? -1 : 0) }
+        // Ordinary ones score 5.0 and 2.4, so the one further below its usual score goes.
+        return (first - 5.0 < last - 2.4 ? Array(peaks.dropFirst()) : Array(peaks.dropLast()), spare >= -tuning.close.dropped ? 1 : 0)
     }
 
     /// Motion stopped, so nothing before now belongs to the next set, and a peak
@@ -145,10 +180,13 @@ struct Track {
     private typealias Move = SIMD8<Double>
     private var raw: [Move] = []
     private var frames: [Move] = []
+    private var active: [Float] = []        // set probability of the same frames
     private var first = 0           // frame number of frames[0]
 
     /// A frame is the mean of three, so it is complete once the next one arrives.
-    mutating func add(_ motion: [Float], keep: Int) {
+    /// While a set is open nothing is dropped (keep is nil), because its first repetition is checked at the end.
+    mutating func add(_ motion: [Float], _ probability: Float = 1, keep: Int?) {
+        active.append(probability)
         var m = Move()
         for i in 0..<6 { m[i] = Double(motion[i]) / (i < 3 ? 0.3 : 1.5) }
         if raw.isEmpty { raw = [m] }
@@ -156,24 +194,44 @@ struct Track {
         guard raw.count > 2 else { return }
         frames.append((raw[0] + raw[1] + raw[2]) / 3)
         raw.removeFirst()
-        if frames.count > 2 * keep {
-            frames.removeFirst(keep)
-            first += keep
+        if let keep, frames.count > 2 * keep {
+            let old = frames.count - keep
+            frames.removeFirst(old)
+            active.removeFirst(old)
+            first += old
         }
     }
 
     /// Correlation of the motion between two peaks with the equally long stretch before the first.
     func similar(_ a: Int, _ b: Int, _ points: Int) -> Double {
-        let x = cycle(2 * a - b, a, points), y = cycle(a, b, points)
+        alike(cycle(Double(2 * a - b), Double(a), points), cycle(Double(a), Double(b), points))
+    }
+
+    private func alike(_ x: [Move], _ y: [Move]) -> Double {
         func dot(_ p: [Move], _ q: [Move]) -> Double { zip(p, q).reduce(0) { $0 + ($1.0 * $1.1).sum() } }
         return dot(x, y) / (dot(x, x) * dot(y, y) + 1e-6).squareRoot()
     }
 
+    /// The mean movement between consecutive peaks.
+    func usual(_ peaks: [Double], _ points: Int) -> [SIMD8<Double>] {
+        let all = zip(peaks, peaks.dropFirst()).map { cycle($0, $1, points) }
+        return (0..<points).map { i in all.reduce(Move()) { $0 + $1[i] } / Double(all.count) }
+    }
+
+    /// How much the motion from a to b is like the usual movement.
+    func match(_ shape: [SIMD8<Double>], _ a: Double, _ b: Double) -> Double { alike(cycle(a, b, shape.count), shape) }
+
+    /// Mean set probability from frame a to frame b.
+    func alive(_ a: Int, _ b: Int) -> Double {
+        let part = active[max(0, a - first)...max(0, b - first)]
+        return Double(part.reduce(0, +)) / Double(part.count)
+    }
+
     /// The motion from frame a to frame b, minus its mean, at evenly spaced points.
-    private func cycle(_ a: Int, _ b: Int, _ points: Int) -> [Move] {
+    private func cycle(_ a: Double, _ b: Double, _ points: Int) -> [Move] {
         let last = frames.count - 1
         let y = (0..<points).map { i -> Move in
-            let x = min(max(0, Double(a - first) + Double(b - a) * Double(i) / Double(points - 1)), Double(last))
+            let x = min(max(0, a - Double(first) + (b - a) * Double(i) / Double(points - 1)), Double(last))
             let j = max(0, min(Int(x), last - 1))
             return frames[j] + (x - Double(j)) * (frames[min(j + 1, last)] - frames[j])
         }
@@ -202,7 +260,7 @@ struct Rhythm {
                  gap: log(Double(p.frame - peaks[$0].frame)))
         })
         peaks.append(p)
-        odds.append(log(Double(p.height) / (1 - Double(p.height) + 1e-4)))
+        odds.append(p.odds)
     }
 
     /// The chain of peaks with the most evidence, and that evidence.

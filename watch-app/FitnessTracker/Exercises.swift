@@ -19,6 +19,17 @@ enum Exercises {
     /// The wrist stays still during these, so they are added by hand.
     static let byHand = ["Leg Press", "Leg Extensions", "Leg Curls", "Calf Raises", "Hip Thrusts"]
 
+    /// Often done one arm at a time. Names someone added themselves may be too.
+    static func oneArm(_ name: String) -> Bool { armWork.contains(name) || !(all + unnamed).contains(name) }
+    private static let unnamed = ["Other", "Exercise"]
+    /// Where the watch looks for the other arm by itself. Two-arm curls were most of its false alarms.
+    static func otherArm(_ name: String) -> Bool { oneArm(name) && name != "Bicep Curl" }
+    private static let armWork: Set = [
+        "Dumbbell Rows", "Tricep Kickbacks", "Lateral Raise", "Front Raise", "Rear Delt Flies", "Bicep Curl",
+        "Overhead Tricep Extensions", "Tricep Extensions", "Tricep Pushdowns", "Skull Crushers", "Shoulder Press",
+        "Lat Rows", "Lat Pulldowns", "Chest Press", "Incline Chest Press", "Chest Flies"
+    ]
+
     /// No weight to enter unless someone adds one.
     static let bodyweight: Set = ["Push Ups", "Pull Ups", "Dips", "Sit Ups", "Ab Crunches", "Burpees",
                                   "Jumping Jacks", "Box Jumps", "Russian Twists"]

@@ -15,6 +15,17 @@ WATCH = {'curls2': (0, 10), 'lateral': (1, 10), 'press': (3, None), 'press2': (3
          'push': (10, 10), 'push2': (10, 9), 'six': (None, 6), 'testBDE': (None, 7), 'test72D': (None, 12), 'test3C8': (None, 8)}
 
 
+# These files stop on the last repetition. Nobody does, and its peak needs a moment to complete.
+CUT = ('bigthree', 'crossfit')
+
+
+def rested(x, seconds=3):
+    """The same recording with the arm held still at the end."""
+    hold = np.random.default_rng(0).normal(0, .01, (25 * seconds, 6))
+    hold[:, :3] += x[-12:, :3].mean(0)
+    return np.vstack([x[:len(x) // 4 * 4], hold]).astype('f4')
+
+
 def load(path):
     b = torch.load(path, weights_only=False)
     net = Net(len(b['names']), b['width'])
@@ -64,7 +75,7 @@ def main():
     delay = []
     ends = pickle.load(open(a.reps, 'rb'))
     for r in data:
-        act, k, rep, move = infer(net, r['x'])
+        act, k, rep, move = infer(net, rested(r['x']) if r['source'] in CUT else r['x'])
         for b, (i, j, kind, reps, raw) in enumerate(r['sets']):
             one = ends.get((r['source'], r['person'], r['side'], r['name'], b))
             reps = one[2] if one and reps > 0 else reps   # alternating sets: this wrist only
@@ -78,7 +89,7 @@ def main():
                     wrong[NAMES[kind], NAMES[top[0]]] += 1
             if reps > 0:
                 # The peak for the last repetition may land just after the label.
-                counts[r['source'], NAMES[kind]].append(count(rep[i4:j4 + 7], move[i4:j4 + 7], c) - reps)
+                counts[r['source'], NAMES[kind]].append(count(rep[i4:j4 + 7], move[i4:j4 + 7], act[i4:j4 + 7], c) - reps)
         if r['source'] in ('recofit', 'mmfit', 'myogym', 'wisdm'):
             t = Tracker(c, len(NAMES))
             for f in zip(act, k, rep, move):

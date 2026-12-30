@@ -47,27 +47,39 @@ Pressing the Crown leaves the app. It does not confirm a selection.
    reps in the set are included. The count can change by a rep as the rhythm
    becomes clear.
 3. Stop. About five seconds after the last rep the set is logged and rest starts
-   timing. Set the time under **… → Rest alert**.
+   timing. Tap the rest time to change the alert for that exercise. **… → Rest alert**
+   sets it for all others.
 4. Swipe right and tap **End workout**. Check the sets, then tap **Save workout**.
 
-Nothing between start and end needs a tap. While resting you can correct the
-name, reps or weight. The strong taps differ, so you don't need to look:
+Nothing between start and end needs a tap. While resting you can correct a set:
+
+- **−** and **+** change the reps. An orange "or 9?" means the watch was torn between two
+  counts, usually because the first or last movement may not have been a rep.
+- Under the name and weight are two other likely names, the likelier one first. Tap one to
+  switch, and tap the old name to switch back. Tap the name itself for the full list.
+- **Last time** shows the reps and weight of the same set in your previous workout, while
+  resting for the next set and while lifting.
+
+The strong taps differ, so you don't need to look:
 
 | Taps | Meaning |
 | --- | --- |
 | One | Set logged |
-| Two | Set logged with a best guess. Tap ✓ or the right name, on screen or in the notification |
+| Two | Set logged with a best guess. Tap the right name, on screen or in the notification |
 | Three | Rest is over |
 | Four | Tracking stopped. Look at the watch |
 
+The same question isn't tapped twice in a row, because one answer settles both sets.
 An unanswered guess stays in your workout with a **?**. You can settle it in the
 summary or later on the iPhone. Every name you pick, confirm or correct teaches the
 watch how you perform that exercise. Names you leave alone never do.
 
 - **Weight** can't be sensed, so the watch reuses your last weight for each lift.
-- **Each side** is for one arm at a time, when the other arm does the same reps. Turn it on
-  once per exercise. The reps are shown as "10 a side" and count twice in the totals. Leave
-  it off for lunges and other leg work, where the watch already counts both legs.
+- **Each side** is for one arm at a time, when the other arm does the same reps. The reps are
+  shown as "10 a side" and count twice in the totals. Your choice is remembered for the next
+  sets of that exercise. After rows, kickbacks and similar lifts the watch often notices the
+  other arm by itself: it shows **Other arm…**, turns Each side on and starts your rest when
+  that arm is done. Cable work with one arm is untested, so check the first set.
 - **Reps left?** notes how many more you could have done. The watch can't measure that. It
   does tell you when your last reps were clearly slower, which often means you were close.
 - **Other wrist?** If you lend the watch to someone who wears it on the other arm, swipe right
@@ -91,7 +103,8 @@ still, such as leg press, can't be detected.
 ## iPhone
 
 **Workouts** lists every session with its sets, total weight and new bests. Tap a set
-to fix its name, reps or weight, or add a set you missed. Name fixes are sent back to
+to fix its name, reps or weight, or add a set you missed. Swipe a set marked **?** right if
+its name is correct. Name fixes are sent back to
 the watch, which learns from them. **Progress** charts top weight, most reps or total
 weight for each exercise.
 

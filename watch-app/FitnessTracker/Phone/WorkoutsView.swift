@@ -96,7 +96,7 @@ struct WorkoutDetail: View {
                     Section {
                         Text(workout.summary).foregroundStyle(.secondary)
                         if workout.unchecked > 0 {
-                            Label("Tap a set marked ? to check its name.", systemImage: "questionmark.circle.fill")
+                            Label("Swipe a set marked ? right if the name is correct, or tap it to change.", systemImage: "questionmark.circle.fill")
                                 .font(.subheadline).foregroundStyle(.orange)
                         }
                     }
@@ -110,6 +110,11 @@ struct WorkoutDetail: View {
                             ForEach(Array(sets.enumerated()), id: \.element.id) { i, set in
                                 Button { editing = set } label: { row(i + 1, set, record: set.id == record) }
                                     .buttonStyle(.plain)
+                                    .swipeActions(edge: .leading) {
+                                        if !set.checked {
+                                            Button("Name is right", systemImage: "checkmark") { store.update(set) }.tint(.green)
+                                        }
+                                    }
                             }
                             .onDelete { offsets in offsets.map { sets[$0].id }.forEach(store.remove) }
                         }

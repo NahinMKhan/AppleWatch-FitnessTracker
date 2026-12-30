@@ -27,11 +27,18 @@ for results on people the model had never seen.
 3. **Count the reps.** The app picks the spikes that form the steadiest rhythm. A weak rep
    on the beat still counts, and a bump between reps doesn't. It also compares the motion
    before each spike with the motion before the last one. Lifting and lowering go in
-   opposite directions, so the two halves of a slow rep aren't counted as two.
+   opposite directions, so the two halves of a slow rep aren't counted as two. When the set
+   ends, the first and last rep are compared with the others, and one that doesn't fit is
+   dropped. That is often you getting into position.
 4. **Name the exercise.** Evidence is averaged over the whole set, so one odd rep matters
    less. The previous exercise gets a small boost, because people usually repeat it.
 5. **Close the set.** After about five quiet seconds the set is logged. If the name is less
-   than 80% certain, the watch logs its best guess with a **?** and asks you.
+   than 80% certain, the watch logs its best guess with a **?** and asks you. It also asks
+   when the name is new to you and another is possible, or when two exercises you do feel
+   the same at your wrist.
+6. **Listen for the other arm.** After rows and other lifts often done one arm at a time, a
+   smaller movement at the same pace means the other arm is working. It isn't logged as a new
+   set, and rest starts when it stops.
 
 A set normally needs four reps. Two or three count only when the name is likely and the
 reps are clear, steady or slow, or when they repeat the previous exercise.
@@ -83,6 +90,8 @@ network itself changes only when it is retrained.
 - **Exercises that feel alike at the wrist**, such as similar cable movements.
 - **Very heavy sets.** Two or three reps are sometimes missed, and singles nearly always.
 - **The end of a set.** Putting the weight back can look like one more rep.
+- **One arm or two.** The lifting arm does the same in both. The watch can only notice what
+  happens afterwards, so it finds nothing if the other arm went first.
 - **Exercises it never trained on**, until you have named them a few times.
 
 ## Where the code is
@@ -91,5 +100,6 @@ network itself changes only when it is retrained.
 | --- | --- | --- |
 | Network | [`model.py`](../ml/src/seamless/model.py) | [`MotionNet.swift`](../watch-app/FitnessTracker/Watch/MotionNet.swift) |
 | Finding sets and counting reps | [`decode.py`](../ml/src/seamless/decode.py) | [`SetTracker.swift`](../watch-app/FitnessTracker/Watch/SetTracker.swift) |
+| Noticing the other arm | [`otherarm.py`](../ml/src/seamless/otherarm.py) | [`OtherArm.swift`](../watch-app/FitnessTracker/Watch/OtherArm.swift) |
 | Wrist adjustment, combining it all | [`frames.py`](../ml/src/seamless/frames.py) | [`WorkoutEngine.swift`](../watch-app/FitnessTracker/Watch/WorkoutEngine.swift) |
 | Learning from your corrections | | [`PersonalMemory.swift`](../watch-app/FitnessTracker/Watch/PersonalMemory.swift) |

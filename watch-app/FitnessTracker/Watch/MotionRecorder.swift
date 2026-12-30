@@ -38,18 +38,25 @@ final class MotionRecorder: NSObject, ObservableObject {
         didSet { if memory != oldValue { defaults.set(try? JSONEncoder().encode(memory), forKey: memoryKey) } }
     }
 
-    /// Exercises done one side at a time, and how many workouts had each exercise.
+    /// Exercises usually done one side at a time, and how many workouts had each exercise.
     @Published var eachSide: Set<String> = [] { didSet { defaults.set(Array(eachSide), forKey: "eachSide.\(workout.participant)") } }
     @Published private(set) var done: [String: Int] = [:]
 
-    func remember(done names: Set<String>) {
-        for name in names { done[name, default: 0] += 1 }
+    /// The sets of the last workout that had each exercise.
+    @Published private(set) var past: [String: [PastSet]] = [:]
+
+    func remember(_ sets: [String: [PastSet]]) {
+        for name in sets.keys { done[name, default: 0] += 1 }
         defaults.set(done, forKey: "done.\(workout.participant)")
+        past.merge(sets) { $1 }
+        defaults.set(try? JSONEncoder().encode(past), forKey: "past.\(workout.participant)")
     }
 
     private func loadLibrary() {
         eachSide = Set(defaults.stringArray(forKey: "eachSide.\(workout.participant)") ?? [])
         done = defaults.dictionary(forKey: "done.\(workout.participant)") as? [String: Int] ?? [:]
+        past = defaults.data(forKey: "past.\(workout.participant)")
+            .flatMap { try? JSONDecoder().decode([String: [PastSet]].self, from: $0) } ?? [:]
         library = defaults.data(forKey: profileKey).flatMap {
             try? JSONDecoder().decode(ExerciseLibrary.self, from: $0)
         } ?? ExerciseLibrary()
@@ -352,7 +359,7 @@ final class MotionRecorder: NSObject, ObservableObject {
         result.nameSure = set.sure
         result.addedByHand = set.byHand
         result.review.rir = set.repsLeft
-        result.eachSide = eachSide.contains(set.exercise)
+        result.eachSide = set.eachSide ?? eachSide.contains(set.exercise)
         result.slowdown = set.slowdown
         result.trigger = "auto"
         return result

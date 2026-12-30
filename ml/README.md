@@ -12,6 +12,7 @@ For a plain-language version with drawings, see [how the watch recognizes your w
 | Turn motion to a common wrist frame | `frames.py` | `WristFrame` |
 | Network: is a set under way, which exercise, did a rep just end | `model.py` | `MotionNet.swift` |
 | Open and close sets, count reps by rhythm | `decode.py` | `SetTracker.swift` |
+| Notice the other arm working after a set | `otherarm.py` | `OtherArm.swift` |
 | Combine with this person's confirmed sets | | `PersonalMemory.swift` |
 
 Input is total acceleration and rotation at 25 Hz. Output comes every 0.16 s and
@@ -27,27 +28,37 @@ the set.
 Counting picks the peaks that form the steadiest sequence, so a weak rep on the beat counts
 and a bump between reps doesn't. Two peaks in a row also need similar motion before them.
 Lifting and lowering move in opposite directions, so a slow rep with a peak for each half
-is still one rep.
+is still one rep. When a set of five or more closes, the first and last rep are scored by
+how well their motion and peak fit the rest, and one is dropped if the two score too low
+together. A narrow result is shown as a second possible count.
 
 The name comes from evidence averaged over the set, the last exercise and up to six
-confirmed sets per exercise. Below 80% the watch logs its best guess and asks.
+confirmed sets per exercise. Below 80% the watch logs its best guess and asks. It also asks
+above that if the person never confirmed the name and another has at least 5%, if the set
+matches their confirmed ones poorly, or if two exercises they confirmed look alike.
 
 ## Accuracy
 
 Hands-free results on people who were not in training. Nobody told the network
-when a set began or what it was. "Named" uses its first guess.
+when a set began or what it was. "Named" uses its first guess. BigThree100 and CrossFit
+files stop on the last rep, so three seconds of a still arm were added to those.
 
 | Source | Sets | Found | Named | Reps exact | Reps within one |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| BigThree100, Apple Watch barbell lifts | 228 | 100% | 99% | 54% | 98% |
-| MM-Fit, whole workouts | 278 | 100% | 97% | 76% | 97% |
-| RecoFit, whole gym sessions | 290 | 98% | 92% | 67% | 90% |
-| MyoGym, 30 gym exercises | 61 | 100% | 85% | 53% | 83% |
-| CrossFit | 61 | 98% | 98% | 2% | 70% |
-| uLift, barbell and dumbbell sessions | 306 | 99% | 96% | 76% | 94% |
+| BigThree100, Apple Watch barbell lifts | 228 | 100% | 99% | 80% | 98% |
+| MM-Fit, whole workouts | 278 | 100% | 97% | 77% | 97% |
+| RecoFit, whole gym sessions | 290 | 98% | 92% | 71% | 90% |
+| MyoGym, 30 gym exercises | 61 | 100% | 85% | 56% | 83% |
+| CrossFit | 61 | 98% | 98% | 61% | 95% |
+| uLift, barbell and dumbbell sessions | 306 | 99% | 96% | 84% | 95% |
 
 - False sets: 42 in 34 hours of rest, walking and daily activities, about one an hour. Some
   come from exercise that the datasets don't label.
+- Checking the first and last rep raised exact counts from 70% to 74% over all sources, with
+  within one at 92 to 93%. About one correction in three makes a count worse.
+- The other arm: after 23 one-arm rows and kickbacks the watch noticed it 19 times, with no
+  false alarm in 177 other sets. Curls are left out, because they caused all false alarms in
+  an earlier version. No dataset has one-arm cable work, so that is untested.
 - Heavy sets: with 534 real sets cut to the first or last few reps, the watch logged 89% of
   triples, 60% of doubles and 4% of singles. These are simulated.
 - A set appears on screen a median 9 seconds after it starts.
@@ -145,7 +156,7 @@ swiftc $W/{Recording,ExerciseLibrary}.swift watch-app/Tests/main.swift -o /tmp/u
 swiftc $A/Exercises.swift $A/Phone/History.swift $W/Recording.swift \
   watch-app/Tests/History/main.swift -o /tmp/history-test
 /tmp/history-test
-swiftc -O $W/{Recording,MotionNet,SetTracker,PersonalMemory,WorkoutEngine,SetLog,MotionWatch,MotionArchive}.swift \
+swiftc -O $W/{Recording,MotionNet,SetTracker,OtherArm,PersonalMemory,WorkoutEngine,SetLog,MotionWatch,MotionArchive}.swift \
   $A/Exercises.swift watch-app/Tests/Workout/main.swift -o /tmp/workout-test
 /tmp/workout-test $W/MotionNet.bin path/to/set.csv
 ```

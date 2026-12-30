@@ -20,7 +20,7 @@ class Config:
     back: float = 5.0        # seconds a set starts before it opens
     far: float = 20.0        # seconds before a set opens in which its repetitions may lie
     floor: float = 0.1       # smallest peak worth considering as a repetition
-    bias: float = 0.7        # evidence added to each peak
+    bias: float = 0.85       # evidence added to each peak
     steady: float = 5.0      # penalty for an uneven tempo
     alike: float = 2.0       # evidence for two cycles in a row that move the same way
     level: float = 0.5       # share of the set's usual height that moves the bar for a peak
@@ -37,6 +37,13 @@ class Config:
     again: float = 0.5       # smallest peak when it repeats the previous exercise
     sure: float = 0.6        # probability its name needs
     other: int = NAMES.index('Other')
+    check: int = 5           # repetitions a set needs before its first and last one are checked
+    doubt: float = 3.4       # evidence that one is not a repetition, before looking at them
+    alive: float = 3.0       # taken off by the set probability during the first
+    match: tuple = (3.0, 2.7)     # by how much the first and the last move like the others
+    height: tuple = (0.65, 0.8)   # and by their peaks, against the usual one
+    stretch: tuple = (.75, 1., 1.3, 1.7)   # lengths to try, in usual repetitions
+    close: tuple = (1.0, 0.5)     # margins by which one was kept or dropped that leave the count in doubt
 
 
 def cycle(motion, a, b, points):
@@ -112,6 +119,7 @@ class Set:
     score: np.ndarray = None
     weight: float = 0.0
     confirmed: int = -1
+    lean: int = 0            # -1 or 1 when there may be one repetition fewer or more
 
 
 class Tracker:
@@ -124,6 +132,7 @@ class Tracker:
         self.earliest = 0       # first frame after the last set
         self.previous = -1      # name of the last set
         self.raw, self.motion = [], []
+        self.actives = []       # set probability of every frame
 
     def peak(self, p):
         """Height of the previous frame if it was a local maximum, else 0."""
@@ -148,6 +157,7 @@ class Tracker:
         c = self.c
         self.t += 1
         self.p += c.smooth * (active - self.p)
+        self.actives.append(float(active))
         self.move(np.asarray(motion, float))
         top = self.peak(rep)
         s = self.current
@@ -192,7 +202,38 @@ class Tracker:
         if s.confirmed >= 0:
             s.end = self.last
             self.previous = int(s.score.argmax())
+            s.reps, s.lean = self.edges(s.reps, [s.rhythm.odds[i] for i in pick])
             self.sets.append(s)
+
+    def edges(self, reps, odds):
+        """The repetitions without a movement into or out of position that was taken for the first or last one.
+
+        That can only be told once the others show what a repetition of this set looks like.
+        Also returns -1 or 1 when it was close, so there may be one repetition fewer or more.
+        """
+        c = self.c
+        if len(reps) < c.check:
+            return reps, 0
+        motion = np.array(self.motion)
+        gap, usual = float(np.median(np.diff(reps))), float(np.median(odds))
+        shape = np.mean([cycle(motion, a, b, c.points) for a, b in zip(reps[:-2], reps[1:-1])], 0)
+        if (shape * shape).sum(1).max() <= .001:        # a still wrist tells nothing
+            return reps, 0
+
+        def match(places):
+            return max(float((x * shape).sum() / np.sqrt((x * x).sum() * (shape * shape).sum() + 1e-6))
+                       for x in (cycle(motion, a, b, c.points) for a, b in places))
+        begin = max(0, int(reps[0] - min(1.5 * gap, reps[1] - reps[0])))
+        first = (c.alive * float(np.mean(self.actives[begin:reps[0] + 1]))
+                 + c.match[0] * match([(reps[0] - gap * s, reps[0]) for s in c.stretch])
+                 + c.height[0] * (odds[0] - usual))
+        last = (c.match[1] * match([(reps[-2], reps[-2] + gap * s) for s in c.stretch])
+                + c.height[1] * (odds[-1] - usual))
+        spare = first + last - c.doubt
+        if spare >= 0:
+            return reps, -1 if spare < c.close[0] else 0
+        # Ordinary ones score 5.0 and 2.4, so the one further below its usual score goes.
+        return reps[1:] if first - 5.0 < last - 2.4 else reps[:-1], 1 if spare >= -c.close[1] else 0
 
     def short(self, s, lowest, evidence):
         """Whether a set that ended early was a heavy one rather than a stray movement."""
@@ -206,7 +247,7 @@ class Tracker:
                     and (lowest >= c.clear or evidence >= c.chain or s.weight * HOP >= c.long))
 
 
-def count(rep, motion, c=Config()):
+def count(rep, motion, active, c=Config()):
     """Repetitions in a set whose limits are already known."""
     t = Tracker(c)
     s = Set(0, Rhythm(c))
@@ -216,4 +257,6 @@ def count(rep, motion, c=Config()):
         top = t.peak(p)
         if top:
             t.extend(s, t.t - 1, top)
-    return len(s.rhythm.pick()[0])
+    pick = s.rhythm.pick()[0]
+    t.actives = [float(a) for a in active]
+    return len(t.edges([s.rhythm.frames[i] for i in pick], [s.rhythm.odds[i] for i in pick])[0])
