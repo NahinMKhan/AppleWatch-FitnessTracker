@@ -74,11 +74,11 @@ precondition(counted((0..<12).map { (5000 + 12 * $0, 0.9) }, cycle: 12).count ==
 // After an interruption, the next set starts after the one before it.
 var cut = SetTracker(), halves: [(start: Int, end: Int, reps: [Int])] = []
 for _ in 0..<2 {
-    for i in 0..<131 { _ = cut.add(output(1, i % 20 == 10 ? 0.9 : 0.05)) }     // cut off at the top of a seventh
+    for i in 0..<131 { _ = cut.add(output(1, i % 20 == 10 ? 0.9 : 0.05)) }     // cut off at the top of the seventh
     let set = cut.interrupt()!
     halves.append((set.start, cut.end, set.reps))
 }
-precondition(halves[1].start > halves[0].end && halves.allSatisfy { $0.start <= $0.reps[0] && $0.reps.last! <= $0.end && $0.reps.count == 6 })
+precondition(halves[1].start > halves[0].end && halves.allSatisfy { $0.start <= $0.reps[0] && $0.reps.last! <= $0.end && $0.reps.count == 7 })
 // A heavy set of two clear repetitions counts. One, or two vague ones, does not,
 // unless they took long or the same exercise came just before.
 func heavy(_ tracker: inout SetTracker, reps: Int, height: Float, after: Int = 5) -> Int? {

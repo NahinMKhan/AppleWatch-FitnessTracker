@@ -118,8 +118,10 @@ struct SetTracker {
         return set
     }
 
-    /// Motion stopped, so nothing before now belongs to the next set.
+    /// Motion stopped, so nothing before now belongs to the next set, and a peak
+    /// in the newest frame needs no later one to confirm it.
     mutating func interrupt() -> Open? {
+        if open != nil, let top = peak(0) { open!.rhythm.add(Peak(frame: time, height: top), track, tuning) }
         defer { earliest = time + 1; (before, newest) = (0, 0) }
         return close()
     }
