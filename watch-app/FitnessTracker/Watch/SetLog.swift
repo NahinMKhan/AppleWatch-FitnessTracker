@@ -12,15 +12,25 @@ struct LoggedSet: Identifiable, Codable {
     var confirmed = false           // the person checked or changed the name
     var byHand = false              // added from the menu, so there is no motion
     var repsLeft: String?           // how many more the person thinks they had
+    var loadTyped: Bool?            // the weight was set for this very set, not carried over
+    var eachSide: Bool?             // one arm at a time; nil follows what is remembered for the exercise
+    var before: String?             // the name it had until the last change
 
     var needsCheck: Bool { !sure && !confirmed }
     var title: String { needsCheck ? exercise + "?" : exercise }
 
-    /// Other likely names, best first. Ones this person has done before come up sooner.
+    /// The count this set may also have had, until someone changes it.
+    var otherCount: Int? {
+        guard let lean = detected.lean, lean != 0, reps == detected.repTimes.count else { return nil }
+        return reps + lean
+    }
+
+    /// The name before a change, then other likely names, best first. Ones this person has done come up sooner.
     func alternatives(known: [String: Int] = [:]) -> [String] {
-        let others = detected.guesses.filter { $0.name != "Other" && $0.name != exercise }
+        let old = [before].compactMap { $0 }.filter { $0 != exercise && $0 != "Exercise" }
+        let others = detected.guesses.filter { $0.name != "Other" && $0.name != exercise && !old.contains($0.name) }
         let ranked = others.map { ($0.name, $0.probability * (known[$0.name] == nil ? 1 : 3)) }
-        return ranked.sorted { ($0.1, $1.0) > ($1.1, $0.0) }.prefix(2).map(\.0)
+        return Array((old + ranked.sorted { ($0.1, $1.0) > ($1.1, $0.0) }.map(\.0)).prefix(2))
     }
 
     /// How much longer the last two repetitions took than the early ones, when it is clear.
@@ -45,7 +55,7 @@ struct LoggedSet: Identifiable, Codable {
 
 extension LoggedSet {
     init(found: DetectedSet, start: Date, end: Date) {
-        let (name, sure) = Self.name(from: found.guesses)
+        let (name, sure) = Self.name(from: found.guesses, doubt: found.doubt ?? false)
         self.init(detected: found, start: start, end: end, exercise: name, reps: found.repTimes.count, sure: sure)
     }
 
@@ -56,14 +66,28 @@ extension LoggedSet {
     }
 
     /// "Other" is exercise the network has no name for, so offer the next best name as a guess.
-    static func name(from guesses: [Guess]) -> (String, sure: Bool) {
+    static func name(from guesses: [Guess], doubt: Bool = false) -> (String, sure: Bool) {
         guard let first = guesses.first else { return ("Exercise", false) }
-        // The forearm does the same in both, so even a small doubt is worth a question.
-        if guesses.count > 1, Set(guesses.prefix(2).map(\.name)) == ["Push Ups", "Dips"], guesses[1].probability >= 0.05 {
-            return (first.name, false)
-        }
-        if first.name != "Other" { return (first.name, first.probability >= WorkoutEngine.nameThreshold) }
+        if first.name != "Other" { return (first.name, first.probability >= WorkoutEngine.nameThreshold && !doubt) }
         return (guesses.first { $0.name != "Other" }?.name ?? "Exercise", false)
+    }
+}
+
+/// One set of an earlier workout, kept so the lifter can see what to beat.
+struct PastSet: Codable, Equatable {
+    let reps: Int
+    let pounds: Double?
+
+    func text(unit: Bool = true) -> String {
+        guard let pounds, pounds > 0 else { return reps == 1 ? "1 rep" : "\(reps) reps" }
+        return "\(reps) × \(pounds.formatted())" + (unit ? " lb" : "")
+    }
+
+    /// The same set as it was done last time, or how many sets there were.
+    static func lastTime(_ past: [PastSet], set number: Int, unit: Bool = true) -> String? {
+        guard !past.isEmpty else { return nil }
+        if number <= past.count { return "Last time \(past[number - 1].text(unit: unit))" }
+        return past.count == 1 ? "Last time 1 set" : "Last time \(past.count) sets"
     }
 }
 
@@ -89,6 +113,17 @@ struct SetLog {
 
     var unchecked: Int { sets.filter(\.needsCheck).count }
 
+    /// What to remember for next time. Unanswered guesses are left out.
+    var past: [String: [PastSet]] {
+        Dictionary(grouping: sets.filter { !$0.needsCheck }, by: \.exercise)
+            .mapValues { $0.map { PastSet(reps: $0.reps, pounds: $0.load?.pounds.weight) } }
+    }
+
+    /// The last weight of each exercise, to start from next time. Unanswered guesses are left out.
+    var loads: [String: Load] {
+        sets.reduce(into: [:]) { if !$1.needsCheck, let load = $1.load { $0[$1.exercise] = load } }
+    }
+
     /// The weight used last in this workout, otherwise the one from an earlier workout.
     func load(for exercise: String, earlier: Load?) -> Load? {
         sets.last { $0.exercise == exercise && $0.load != nil }?.load ?? earlier
@@ -104,11 +139,12 @@ struct SetLog {
     mutating func rename(_ id: UUID, to name: String, earlier: Load?) {
         guard let i = sets.firstIndex(where: { $0.id == id }) else { return }
         if sets[i].exercise != name {
-            // The old weight belonged to the wrong exercise, unless it was typed in.
-            let typed = sets[i].confirmed ? sets[i].load : nil
+            // The old weight belonged to the wrong exercise, unless it was typed in for this set.
+            let old = sets[i].load, typed = sets[i].loadTyped == true ? old : nil
+            sets[i].before = sets[i].exercise
             sets[i].exercise = name
             sets[i].load = nil
-            sets[i].load = load(for: name, earlier: earlier) ?? typed
+            sets[i].load = typed ?? load(for: name, earlier: earlier) ?? (sets[i].confirmed ? old : nil)
         }
         sets[i].confirmed = true
     }
@@ -119,6 +155,7 @@ struct SetLog {
         var changed: [UUID] = []
         for i in sets.indices where sets[i].id == id || (sets[i].exercise == name && sets[i].load == nil) {
             sets[i].load = load
+            if sets[i].id == id { sets[i].loadTyped = true }
             changed.append(sets[i].id)
         }
         return changed
@@ -134,10 +171,30 @@ struct SetLog {
         sets[i].repsLeft = left
     }
 
+    /// One arm at a time or not. Earlier sets of the exercise that followed the remembered
+    /// choice keep it, because `usual` is about to change.
+    mutating func setEachSide(_ on: Bool, for id: UUID, usual: Bool) -> [UUID] {
+        guard let name = self[id]?.exercise else { return [] }
+        var changed: [UUID] = []
+        for i in sets.indices where sets[i].id == id || (sets[i].exercise == name && sets[i].eachSide == nil) {
+            sets[i].eachSide = sets[i].id == id ? on : usual
+            changed.append(sets[i].id)
+        }
+        return changed
+    }
+
+    /// The watch noticed the other arm taking its turn after this set. Whoever said no for the exercise is right.
+    mutating func noticeOtherArm(after id: UUID) -> Bool {
+        guard let i = sets.firstIndex(where: { $0.id == id }), sets[i].eachSide == nil,
+              !sets.contains(where: { $0.exercise == sets[i].exercise && $0.eachSide == false }) else { return false }
+        sets[i].eachSide = true
+        return true
+    }
+
     /// Repetitions and pounds moved. A set done one side at a time counts twice.
     func total(eachSide: Set<String>) -> (reps: Int, pounds: Double) {
         sets.reduce(into: (0, 0)) { sum, set in
-            let reps = set.reps * (eachSide.contains(set.exercise) ? 2 : 1)
+            let reps = set.reps * (set.eachSide ?? eachSide.contains(set.exercise) ? 2 : 1)
             sum.0 += reps
             sum.1 += Double(reps) * (set.load?.pounds.weight ?? 0)
         }
@@ -145,20 +202,24 @@ struct SetLog {
 
     mutating func remove(_ id: UUID) { sets.removeAll { $0.id == id } }
 
-    /// One answer often settles other sets of the same movement.
+    /// One answer often settles other sets of the same movement. Taking it back opens them again.
     mutating func recheck(memory: PersonalMemory, names: [String], earlier: (String) -> Load?) -> [UUID] {
         var changed: [UUID] = []
-        for i in sets.indices where sets[i].needsCheck && sets[i].detected.evidence.count == names.count {
-            let d = sets[i].detected
-            let (name, sure) = LoggedSet.name(from: memory.rank(score: d.evidence, features: d.features,
-                                                                names: names, previous: nil))
-            guard sure else { continue }
-            if name != sets[i].exercise {
-                sets[i].exercise = name
+        for i in sets.indices where !sets[i].confirmed && sets[i].detected.evidence.count == names.count {
+            let d = sets[i].detected, first = LoggedSet.name(from: d.guesses, doubt: d.doubt ?? false)
+            guard !first.sure else { continue }         // it never needed an answer
+            let guesses = memory.rank(score: d.evidence, features: d.features, names: names, previous: nil)
+            let doubt = memory.doubts(guesses, score: d.evidence, features: d.features, names: names, previous: nil)
+            let (name, sure) = LoggedSet.name(from: guesses, doubt: doubt)
+            let new = sure ? name : first.0
+            guard new != sets[i].exercise || sure != sets[i].sure else { continue }
+            if new != sets[i].exercise {
+                let typed = sets[i].loadTyped == true ? sets[i].load : nil
+                sets[i].exercise = new
                 sets[i].load = nil
-                sets[i].load = load(for: name, earlier: earlier(name))
+                sets[i].load = typed ?? load(for: new, earlier: earlier(new))
             }
-            sets[i].sure = true
+            sets[i].sure = sure
             changed.append(sets[i].id)
         }
         return changed

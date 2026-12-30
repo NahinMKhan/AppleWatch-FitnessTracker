@@ -104,7 +104,8 @@ struct SetView: View {
     private var workoutHome: some View {
         VStack(spacing: 8) {
             Image(systemName: "figure.strengthtraining.traditional").font(.title).foregroundStyle(.green)
-            Text("Ready to lift").font(.system(.title3, design: .rounded, weight: .bold))
+            Text(live.saved.map { $0 == 1 ? "1 set saved" : "\($0) sets saved" } ?? "Ready to lift")
+                .font(.system(.title3, design: .rounded, weight: .bold))
             ActionButton(title: "Start workout", icon: "play.fill") { live.start(heartRate: heartRate) }
             HStack(spacing: 6) {
                 Button { automatic = false } label: { pill(Text("Data Collection")) }
@@ -300,13 +301,13 @@ extension View {
         listRowBackground(RoundedRectangle(cornerRadius: 16).fill(RecorderStyle.surface))
     }
 
-    func recorderControl(selected: Bool = false) -> some View {
+    func recorderControl(selected: Bool = false, fill: Color = .white) -> some View {
         self
             .font(.subheadline.weight(.medium))
             .foregroundStyle(selected ? .black : .white)
             .padding(.horizontal, 9)
             .padding(.vertical, 5)
             .frame(maxWidth: .infinity, minHeight: 38)
-            .background(selected ? Color.white : RecorderStyle.surface, in: Capsule())
+            .background(selected ? fill : RecorderStyle.surface, in: Capsule())
     }
 }

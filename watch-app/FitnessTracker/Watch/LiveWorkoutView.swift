@@ -29,7 +29,8 @@ struct LiveWorkoutView: View {
                     } else if workout.live.start != nil {
                         LiftingView(workout: workout)
                     } else if let set = workout.log.sets.last {
-                        RestView(workout: workout, set: set, exercises: exercises)
+                        // An open dialog must not act on the next set.
+                        RestView(workout: workout, set: set, exercises: exercises).id(set.id)
                     } else {
                         ready
                     }
@@ -111,9 +112,16 @@ private struct LiftingView: View {
                 if let detail { Text(detail).foregroundStyle(.secondary) }
             }
             .font(.footnote.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7)
+            if let target { Text(target).font(.footnote).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7) }
         }
         .frame(maxWidth: .infinity)
         .animation(.snappy, value: workout.live.reps)
+    }
+
+    /// The same set last time, to know what to beat.
+    private var target: String? {
+        guard let name = workout.live.exercise else { return nil }
+        return workout.lastTime(name, set: workout.log.sets.filter { $0.exercise == name }.count + 1)
     }
 
     private var detail: String? {
@@ -195,61 +203,76 @@ private struct RestView: View {
     @ObservedObject var workout: LiveWorkout
     let set: LoggedSet
     let exercises: [String]
+    @State private var timing = false
+    @State private var removing = false
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 6) {
+            VStack(spacing: 5) {
+                if let health = workout.health { Paused(health: health) }
                 WristHint(workout: workout)
-                HStack {
-                    Group {
-                        if workout.live.sensing {
-                            Label("New set…", systemImage: "waveform").foregroundStyle(.green)
-                        } else if set.needsCheck {
-                            Label("Which one?", systemImage: "questionmark.circle.fill").foregroundStyle(.orange)
-                        } else {
-                            Label("Set \(workout.log.number(of: set)) logged", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-                        }
-                    }
-                    .lineLimit(1).minimumScaleFactor(0.7)
-                    Spacer(minLength: 4)
-                    if let rest = workout.restStart {
-                        Text(rest, style: .timer)
-                            .font(.system(.title2, design: .rounded, weight: .bold)).monospacedDigit().fixedSize()
-                            .accessibilityLabel("Rest")
-                    }
-                }
-                .padding(.horizontal, 6)
-                if let rest = workout.restStart, workout.restTarget > 0 { RestBar(start: rest, target: workout.restTarget) }
-                if let slowdown = set.slowdown { Text("Last reps \(slowdown)% slower").foregroundStyle(.secondary) }
+                header
                 SetFields(workout: workout, set: set, exercises: exercises)
-                Button("Not a set") { workout.remove(set.id) }
+                Button("Remove set") { removing = true }
                     .font(.caption).foregroundStyle(.secondary).buttonStyle(.plain).padding(.top, 8)
             }
-            .font(.caption.weight(.semibold))
             .padding(.horizontal, 6)
         }
-    }
-}
-
-private struct RestBar: View {
-    let start: Date
-    let target: Int
-
-    var body: some View {
-        ProgressView(timerInterval: start...start.addingTimeInterval(Double(target)), countsDown: false) {
-            EmptyView()
-        } currentValueLabel: {
-            EmptyView()
+        .sheet(isPresented: $timing) {
+            CrownChoice(title: "Rest", options: Self.times.map(Self.name), current: Self.name(workout.restTarget(for: set.exercise))) { pick in
+                if let time = Self.times.first(where: { Self.name($0) == pick }) { workout.setRestTarget(time, for: set.exercise) }
+                timing = false
+            }
         }
-        .tint(.green)
-        .scaleEffect(x: 1, y: 0.5)
-        .frame(height: 6)
-        .padding(.horizontal, 6)
-        .accessibilityHidden(true)
+        .confirmationDialog("Remove this set?", isPresented: $removing) {
+            Button("Remove", role: .destructive) { workout.remove(set.id) }
+        }
+    }
+
+    private static let times = [0, 30, 45, 60, 75, 90, 120, 150, 180, 240, 300]
+    private static func name(_ seconds: Int) -> String {
+        seconds == 0 ? "No alert" : Duration.seconds(seconds).formatted(.time(pattern: .minuteSecond))
+    }
+
+    private var header: some View {
+        HStack(spacing: 4) {
+            VStack(alignment: .leading, spacing: 0) {
+                Group {
+                    if workout.live.sensing {
+                        Label("New set…", systemImage: "waveform").foregroundStyle(.green)
+                    } else if set.needsCheck {
+                        Label("Which one?", systemImage: "questionmark.circle.fill").foregroundStyle(.orange)
+                    } else {
+                        Label("Set \(workout.log.number(of: set))", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                    }
+                }
+                .font(.caption.weight(.semibold))
+                if !set.needsCheck, let last = workout.lastTime(set.exercise, set: workout.log.number(of: set) + 1, unit: false) {
+                    Text(last).font(.caption2).foregroundStyle(.secondary)
+                }
+            }
+            .lineLimit(1).minimumScaleFactor(0.6)
+            Spacer(minLength: 2)
+            if workout.live.otherArm && workout.isEachSide(set) {
+                Text("Other arm…").font(.caption.weight(.semibold)).foregroundStyle(.green)
+            } else if let rest = workout.restStart {
+                Button { timing = true } label: {
+                    Text(rest, style: .timer)
+                        .font(.system(.title2, design: .rounded, weight: .bold)).monospacedDigit().fixedSize()
+                        .foregroundStyle(workout.restOver ? .green : .white)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .allowsHitTesting(!set.needsCheck)      // the time belongs to the exercise, so its name comes first
+                .accessibilityLabel("Rest")
+                .accessibilityHint("Changes when the rest alert comes")
+            }
+        }
+        .padding(.horizontal, 4)
     }
 }
 
-/// Name, repetitions and weight of one set.
+/// Repetitions, name and weight of one set, in the order they are most often wrong.
 private struct SetFields: View {
     private enum Edit: String, Identifiable { case name, reps, weight, left; var id: String { rawValue } }
 
@@ -259,41 +282,25 @@ private struct SetFields: View {
     @State private var edit: Edit?
 
     var body: some View {
-        VStack(spacing: 6) {
-            HStack(spacing: 6) {
-                Button { edit = .name } label: { Text(set.title).recorderControl() }
-                if set.needsCheck {
-                    Button { workout.confirm(set.id) } label: {
-                        Image(systemName: "checkmark").font(.headline).foregroundStyle(.black)
-                            .frame(width: 44, height: 38).background(.green, in: Capsule())
-                    }
-                    .accessibilityLabel("Yes, \(set.exercise)")
-                    .doubleTap()
-                }
-            }
-            if set.needsCheck {
-                ForEach(workout.suggestions(for: set), id: \.self) { name in
-                    Button { workout.rename(set.id, to: name) } label: { Text(name).recorderControl() }
-                }
-            }
-            HStack(spacing: 4) {
+        VStack(spacing: 5) {
+            HStack(spacing: 0) {
                 step("minus", by: -1)
-                Button { edit = .reps } label: {
-                    Text(set.reps == 1 ? "1 rep" : "\(set.reps) reps").monospacedDigit().recorderControl()
-                }
+                Button { edit = .reps } label: { count }.accessibilityHint("Opens a dial for bigger changes")
                 step("plus", by: 1)
             }
-            Button { edit = .weight } label: { Text(set.load?.display ?? "Add weight").recorderControl() }
+            if set.needsCheck { question } else { settled }
             HStack(spacing: 6) {
-                Button { workout.toggleEachSide(set) } label: {
-                    Text("Each side").recorderControl(selected: workout.isEachSide(set))
+                if !set.needsCheck, Exercises.oneArm(set.exercise) || workout.isEachSide(set) {
+                    Button { workout.toggleEachSide(set) } label: {
+                        Text("Each side").recorderControl(selected: workout.isEachSide(set))
+                    }
+                    .accessibilityAddTraits(workout.isEachSide(set) ? .isSelected : [])
+                    .accessibilityHint("One arm at a time, so the reps count twice")
                 }
-                .accessibilityAddTraits(workout.isEachSide(set) ? .isSelected : [])
-                .accessibilityHint("One arm at a time, so the reps count twice")
-                .disabled(set.needsCheck)       // it is saved for the exercise, so settle the name first
                 Button { edit = .left } label: { Text(set.repsLeft.map { "\($0) left" } ?? "Reps left?").recorderControl() }
                     .accessibilityHint("How many more you could have done")
             }
+            if let slowdown = set.slowdown { Text("Last reps \(slowdown)% slower").font(.caption2).foregroundStyle(.secondary) }
         }
         .lineLimit(1)
         .minimumScaleFactor(0.65)
@@ -302,7 +309,7 @@ private struct SetFields: View {
             switch page {
             case .name:
                 CrownChoice(title: "Exercise", options: choices, current: set.exercise) {
-                    workout.rename(set.id, to: $0)
+                    answer($0)
                     edit = nil
                 }
             case .reps:
@@ -325,17 +332,89 @@ private struct SetFields: View {
         }
     }
 
+    private var count: some View {
+        VStack(spacing: -4) {
+            Text("\(set.reps)").font(.system(.title2, design: .rounded, weight: .bold)).monospacedDigit()
+                .contentTransition(.numericText())
+            if let other = set.otherCount {
+                Text("or \(other)?").font(.caption2.weight(.semibold)).foregroundStyle(.orange)
+            } else {
+                Text(workout.isEachSide(set) ? "a side" : set.reps == 1 ? "rep" : "reps").font(.caption2).foregroundStyle(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+
+    /// While the watch is unsure every likely name is a button, best first, and one tap answers.
+    private var question: some View {
+        Group {
+            Button { answer(set.exercise) } label: { Text(set.exercise).recorderControl(selected: true, fill: .green) }
+                .accessibilityLabel("Yes, \(set.exercise)")
+                .doubleTap()
+            ForEach(suggestions, id: \.self) { name in
+                Button { answer(name) } label: { Text(name).recorderControl() }
+            }
+            Button { edit = .name } label: { Text("Something else…").recorderControl() }
+            Button { edit = .weight } label: { Text(set.load?.display ?? "Add weight").recorderControl() }
+        }
+    }
+
+    /// Two other names stay in reach, because the watch can be sure and wrong. They also undo a wrong tap.
+    private var settled: some View {
+        Group {
+            HStack(spacing: 5) {
+                Button { edit = .name } label: {
+                    Text(set.exercise).font(long ? .footnote.weight(.medium) : .subheadline.weight(.medium))
+                        .lineLimit(long ? 2 : 1).recorderControl()
+                }
+                Button { edit = .weight } label: { Text(weight).font(.footnote.weight(.medium)).lineLimit(2).recorderControl() }.frame(width: 64)
+            }
+            if !suggestions.isEmpty {
+                HStack(spacing: 5) {
+                    ForEach(suggestions, id: \.self) { name in
+                        Button { answer(name) } label: {
+                            Text(name).font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(2).minimumScaleFactor(0.8)
+                                .padding(.horizontal, 8).frame(maxWidth: .infinity, minHeight: 34, maxHeight: 34)
+                                .overlay(Capsule().strokeBorder(RecorderStyle.surface, lineWidth: 1.5))
+                                .contentShape(Capsule())
+                        }
+                        .accessibilityHint("Changes the exercise")
+                    }
+                }
+            }
+        }
+        .multilineTextAlignment(.center)
+    }
+
+    private var long: Bool { self.set.exercise.count > 14 }
+
+    private var weight: String {
+        guard let load = set.load else { return "Add\nweight" }
+        return load.weight == 0 ? "Body\nweight" : load.display
+    }
+
+    private var suggestions: [String] { workout.suggestions(for: set) }
+
+    private func answer(_ name: String) {
+        Taps.rep()
+        withAnimation(.snappy) { workout.rename(set.id, to: name) }
+    }
+
     /// Likely names first, then today's, then the ones done most often, then the rest.
     private var choices: [String] {
-        let likely = [set.exercise] + workout.suggestions(for: set) + workout.log.exercises.map(\.name) + workout.familiar
+        let likely = [set.exercise] + suggestions + workout.log.exercises.map(\.name) + workout.familiar
         var seen = Set<String>()
         return (likely + exercises).filter { seen.insert($0).inserted }
     }
 
     private func step(_ symbol: String, by amount: Int) -> some View {
-        Button { workout.setReps(set.reps + amount, for: set.id) } label: {
+        Button {
+            Taps.rep()
+            withAnimation(.snappy) { workout.setReps(set.reps + amount, for: set.id) }
+        } label: {
             Image(systemName: symbol).font(.headline)
-                .frame(width: 38, height: 38).background(RecorderStyle.surface, in: Circle())
+                .frame(width: 52, height: 44).background(RecorderStyle.surface, in: Capsule())
         }
         .accessibilityLabel(amount < 0 ? "One rep fewer" : "One rep more")
     }

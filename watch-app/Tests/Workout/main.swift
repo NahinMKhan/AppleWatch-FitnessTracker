@@ -1,6 +1,6 @@
 // Replays watch CSVs through the same engine the app uses. From the repo root:
 // W=watch-app/FitnessTracker/Watch
-// swiftc -O $W/{Recording,MotionNet,SetTracker,PersonalMemory,WorkoutEngine,SetLog,MotionWatch,MotionArchive}.swift \
+// swiftc -O $W/{Recording,MotionNet,SetTracker,OtherArm,PersonalMemory,WorkoutEngine,SetLog,MotionWatch,MotionArchive}.swift \
 //   $W/../Exercises.swift watch-app/Tests/Workout/main.swift -o /tmp/workout-test
 // /tmp/workout-test $W/MotionNet.bin [set.csv or workout.motion …]
 import Foundation
@@ -36,8 +36,8 @@ precondition(idle.live == WorkoutEngine.Live() && idle.finish() == nil)
 precondition(idle.storedSamples < 3000)       // a minute
 
 // Tracker: opens on sustained activity, counts spikes once, back-dates, closes when quiet.
-func output(_ active: Float, _ rep: Float = 0) -> MotionNet.Output {
-    MotionNet.Output(active: active, names: [-0.1, -2.4], rep: rep, features: [1, 2], motion: Array(repeating: 0, count: 6))
+func output(_ active: Float, _ rep: Float = 0, lift: Float = 0, other: Float = 0) -> MotionNet.Output {
+    MotionNet.Output(active: active, names: [-0.1, -2.4], rep: rep, features: [1, 2], motion: [lift, other, 0, 0, 2 * lift, 0])
 }
 var tracker = SetTracker()
 for _ in 0..<50 { precondition(tracker.add(output(0)) == nil) }
@@ -46,6 +46,44 @@ precondition(tracker.open?.reps.count == 5 && tracker.open!.confirmed && tracker
 var finished: SetTracker.Open?
 for _ in 0..<60 { if let s = tracker.add(output(0)) { finished = s } }
 precondition(finished?.reps.count == 5 && tracker.open == nil)
+// Getting into position gave a peak on the beat too, but the arm moved another way and the network was not sure yet.
+tracker = SetTracker()
+finished = nil
+for i in 0..<240 {
+    let setup = i < 40, wave = i < 200 ? sin(.pi * Float(i) / 10) : 0
+    let o = output(setup || i >= 200 ? 0 : 1, i % 20 == 10 && (30..<200).contains(i) ? 0.9 : 0.05,
+                   lift: setup ? 0 : wave, other: setup ? wave : 0)
+    if let s = tracker.add(o) { finished = s }
+    if i == 199 { precondition(tracker.open?.reps.count == 9) }
+}
+precondition(finished?.reps.count == 8 && finished?.reps.first == 50)
+// After a set, the same beat with less movement is the other arm. Rest is not, nor is a set of the same size.
+func after(_ size: Float, seconds: Double, active: Float) -> (events: [OtherArm.Event], end: Int, repeats: Bool) {
+    var arm = OtherArm(), events = [OtherArm.Event](), end = 0
+    let reps = (0..<10).map { 10 + 15 * $0 }, more = Int(seconds / SetTracker.hop)
+    func frame(_ i: Int, _ size: Float, _ active: Float) -> MotionNet.Output {
+        output(active, size == 1 && i % 15 == 10 ? 0.9 : 0, lift: size * sin(2 * .pi * Float(i) / 15), other: 0.02 * sin(Float(i * i)))
+    }
+    for i in 0..<150 { _ = arm.add(frame(i, 1, 1)) }
+    let shape = arm.shape(reps)
+    events += [arm.begin(reps)].compactMap { $0 }
+    for i in 150..<(150 + more + 200) {
+        if let e = arm.add(i < 150 + more ? frame(i, size, active) : frame(i, 0, 0)) { events.append(e); end = arm.end }
+    }
+    return (events, end, arm.repeats(shape, (0..<6).map { 160 + 15 * $0 }))
+}
+let help = after(0.2, seconds: 24, active: 0.4)
+precondition(help.events == [.started, .stopped] && abs(help.end - 300) < 50 && help.repeats, "\(help)")
+precondition(after(0, seconds: 24, active: 0).events.isEmpty && after(1, seconds: 24, active: 1).events.isEmpty && !after(1, seconds: 24, active: 1).repeats)
+// A set can close minutes after its last repetition, when that motion is no longer stored.
+do {
+    var arm = OtherArm()
+    let reps = (0..<10).map { 10 + 15 * $0 }
+    for i in 0..<150 { _ = arm.add(output(1, 0, lift: sin(2 * .pi * Float(i) / 15))) }
+    let shape = arm.shape(reps)
+    for i in 150..<2000 { _ = arm.add(output(0.4, 0, lift: sin(Float(i) / 40))) }
+    precondition(arm.begin(reps) == nil && !arm.working && !arm.repeats(shape, reps.map { $0 + 151 }))
+}
 /// Frames counted as repetitions, for an arm that moves once every `cycle` frames.
 func counted(_ peaks: [(frame: Int, height: Float)], cycle: Int? = nil) -> [Int] {
     var track = Track(), rhythm = Rhythm(), rest = peaks[...]
@@ -219,6 +257,12 @@ precondition(sure.sure && !sure.needsCheck && sure.title == "Squats" && sure.rep
 let unsure = found([("Lat Rows", 0.5), ("Other", 0.3), ("Lat Pulldowns", 0.1), ("Dips", 0.05), ("Squats", 0.05)], at: 100)
 precondition(unsure.title == "Lat Rows?" && unsure.alternatives() == ["Lat Pulldowns", "Dips"])
 precondition(unsure.alternatives(known: ["Squats": 2]) == ["Squats", "Lat Pulldowns"])
+// Whatever a wrong tap replaced comes first, so one more tap takes it back.
+var slip = SetLog([unsure])
+slip.rename(unsure.id, to: "Pull Ups", earlier: nil); slip.rename(unsure.id, to: "Lat Pulldowns", earlier: nil)
+precondition(slip.sets[0].alternatives() == ["Pull Ups", "Lat Rows"])
+slip.rename(unsure.id, to: "Pull Ups", earlier: nil)
+precondition(slip.sets[0].alternatives() == ["Lat Pulldowns", "Lat Rows"])
 let unnamed = found([("Other", 0.9), ("Dips", 0.1)], at: 200)
 precondition(unnamed.exercise == "Dips" && unnamed.needsCheck)
 precondition(found([], at: 0).exercise == "Exercise")
@@ -229,6 +273,7 @@ today.rename(unsure.id, to: "Squats", earlier: Load(weight: 95))
 precondition(today.number(of: today[unsure.id]!) == 2 && today[unsure.id]!.load == Load(weight: 135) && today.unchecked == 1)
 today.rename(unsure.id, to: "Chest Flies", earlier: nil)
 precondition(today[unsure.id]!.load == Load(weight: 135)) // a confirmed set keeps a weight it already had
+precondition(today.loads == ["Squats": Load(weight: 135), "Chest Flies": Load(weight: 135)]) // the open "Dips?" is left out
 let second = found([("Chest Flies", 0.9)], at: 300)
 today.add(second, earlier: nil)
 precondition(today[second.id]!.load == Load(weight: 135))
@@ -251,8 +296,28 @@ precondition(pair[twins[1].id]!.exercise == "Lat Pulldowns" && pair[twins[1].id]
 precondition(pair.unchecked == 1 && pair[far.id]!.needsCheck)
 let saved = try JSONDecoder().decode(LoggedSet.self, from: JSONEncoder().encode(pair.sets[0]))
 precondition(saved.exercise == "Lat Pulldowns" && saved.confirmed)
-// Push-ups and dips look alike to a watch, so a small doubt is enough to ask.
-precondition(found([("Push Ups", 0.82), ("Dips", 0.08)], at: 0).needsCheck && !found([("Push Ups", 0.96), ("Dips", 0.02)], at: 0).needsCheck)
+// A good score is not enough when the name is new to this person and another is possible.
+func doubted(_ m: PersonalMemory, _ x: [Float], _ p: [Double], after previous: String? = nil) -> Bool {
+    let names = ["Push Ups", "Dips"], score = p.map { log($0) }
+    return m.doubts(m.rank(score: score, features: x, names: names, previous: previous), score: score, features: x, names: names, previous: previous)
+}
+var habits = PersonalMemory()
+precondition(doubted(habits, style, [0.9, 0.1]) && !doubted(habits, style, [0.98, 0.02]))
+// Once confirmed it is trusted, but a set that matches poorly may be something they never did before.
+habits.learn("Push Ups", features: style)
+precondition(!doubted(habits, style, [0.9, 0.1]) && doubted(habits, style.map { $0 + 0.7 }, [0.9, 0.1]) && !doubted(habits, style.map { $0 + 0.7 }, [0.98, 0.02]))
+// Two exercises that feel the same on this wrist are asked about on a change, not on every set.
+habits.learn("Dips", features: style.map { $0 + 0.03 })
+precondition(doubted(habits, style, [0.9, 0.1]) && !doubted(habits, style, [0.9, 0.1], after: "Push Ups"))
+var asked = found([("Push Ups", 0.93), ("Dips", 0.05)], at: 0).detected
+asked.doubt = true
+precondition(LoggedSet(found: asked, start: .now, end: .now).needsCheck && !found([("Push Ups", 0.93)], at: 0).needsCheck)
+// A close call about the first or last repetition shows the other count until someone changes it.
+asked.lean = -1
+var close = SetLog([LoggedSet(found: asked, start: .now, end: .now)])
+precondition(close.sets[0].otherCount == 7)
+close.setReps(7, for: close.sets[0].id)
+precondition(close.sets[0].otherCount == nil)
 // Slower last repetitions are reported only when clear, and never for a count someone changed.
 func paced(_ gaps: [Double]) -> LoggedSet {
     let times = gaps.reduce(into: [0.0]) { $0.append($0.last! + $1) }
@@ -268,6 +333,45 @@ tired.setReps(8, for: tired.sets[0].id)
 precondition(tired.sets[0].effort == "1 left")
 _ = tired.setLoad(Load(weight: 10), for: tired.sets[0].id)
 precondition(tired.total(eachSide: []) == (8, 80) && tired.total(eachSide: ["Exercise"]) == (16, 160))
+// One arm at a time is kept per set, so changing the habit leaves earlier sets alone.
+var arms = SetLog()
+let raises = [0, 1, 2].map { found([("Lateral Raise", 0.95)], at: Double($0) * 100) }
+raises.prefix(2).forEach { arms.add($0, earlier: Load(weight: 10)) }
+precondition(arms.setEachSide(true, for: raises[1].id, usual: false).count == 2 && arms.total(eachSide: ["Lateral Raise"]) == (24, 240))
+arms.add(raises[2], earlier: nil)
+precondition(arms.total(eachSide: ["Lateral Raise"]).reps == 40)
+precondition(!arms.noticeOtherArm(after: raises[2].id))         // the first set was said to be both arms
+_ = arms.setEachSide(true, for: raises[0].id, usual: true)
+arms.remove(raises[2].id); arms.add(raises[2], earlier: nil)
+precondition(arms.noticeOtherArm(after: raises[2].id) && !arms.noticeOtherArm(after: raises[2].id) && arms[raises[2].id]!.eachSide == true)
+precondition(Exercises.oneArm("Dumbbell Rows") && Exercises.oneArm("Cable Thing") && !Exercises.oneArm("Squats") && !Exercises.otherArm("Other"))
+// Taking an answer back also takes back what followed from it.
+var undo = SetLog()
+let three = [0, 1, 2].map { found([("Lat Rows", 0.5), ("Lat Pulldowns", 0.5)], at: Double($0) * 100, features: style, evidence: split) }
+three.forEach { undo.add($0, earlier: nil) }
+undo.rename(three[0].id, to: "Lat Pulldowns", earlier: Load(weight: 100))
+precondition(undo.recheck(memory: learned, names: names2) { _ in nil }.count == 2 && undo.unchecked == 0)
+var relearned = PersonalMemory()
+relearned.learn("Lat Rows", features: style)
+undo.rename(three[0].id, to: "Lat Rows", earlier: nil)
+precondition(undo.recheck(memory: relearned, names: names2) { _ in nil }.count == 2)
+precondition(undo.sets.allSatisfy { $0.exercise == "Lat Rows" } && undo.unchecked == 0)
+_ = undo.recheck(memory: PersonalMemory(), names: names2) { _ in nil }
+precondition(undo.unchecked == 2)               // nothing learned is left, so both are open again
+// A weight typed under a guess stays with the set when the name changes.
+var typed = SetLog()
+let guess = found([("Skull Crushers", 0.5), ("Bicep Curl", 0.2)], at: 0)
+typed.add(guess, earlier: nil)
+_ = typed.setLoad(Load(weight: 32.5), for: guess.id)
+typed.rename(guess.id, to: "Bicep Curl", earlier: Load(weight: 25))
+precondition(typed.sets[0].load == Load(weight: 32.5))
+// What to beat next time. Guesses nobody answered are left out.
+typed.add(found([("Bicep Curl", 0.9)], at: 100, reps: 9), earlier: nil)
+typed.add(found([("Dips", 0.4)], at: 200), earlier: nil)
+let past = typed.past
+precondition(past.keys.sorted() == ["Bicep Curl"] && past["Bicep Curl"]! == [PastSet(reps: 8, pounds: 32.5), PastSet(reps: 9, pounds: 32.5)])
+precondition(PastSet.lastTime(past["Bicep Curl"]!, set: 2) == "Last time 9 × 32.5 lb" && PastSet.lastTime([], set: 1) == nil)
+precondition(PastSet.lastTime(past["Bicep Curl"]!, set: 3) == "Last time 2 sets" && PastSet(reps: 12, pounds: 0).text() == "12 reps")
 print("Set log checks passed")
 
 func column(_ rows: [[Substring]], _ name: String) -> Int { rows[0].firstIndex { $0 == name }! }

@@ -97,6 +97,8 @@ struct DetectedSet: Codable {
     let evidence: [Double]          // the network's own score for each name
     let features: [Float]
     let samples: [Sample]
+    var doubt: Bool?                // ask, although the first guess scores well
+    var lean: Int?                  // -1 or 1 when there may be one repetition fewer or more
 }
 
 /// Everything the watch does with motion, free of UI and Core Motion so the
@@ -108,6 +110,8 @@ final class WorkoutEngine {
         var start: Double?
         var sensing = false         // movement looks like a set, but not enough repetitions yet
         var otherWrist = false      // the watch seems to be on the other arm
+        var otherArm = false        // the last set goes on with the other arm
+        var otherArmEnd: Double?    // when that arm was done
     }
 
     /// Below this the name is shown as a guess. On a lifter the model never saw, names above
@@ -120,6 +124,9 @@ final class WorkoutEngine {
     private var wrist = WristCheck()
     private var tracker: SetTracker
     private var steady = Steady()
+    private var other = OtherArm()
+    private var otherArmEnd: Double?
+    private var last: (name: String, shape: OtherArm.Shape)?      // the last set, if it may have been done with one arm
     private var samples: [Sample] = []
     private var outputTimes: [Double] = []
     private var firstOutput = 0
@@ -146,7 +153,7 @@ final class WorkoutEngine {
         guard let input = steady.add(sample.uptime, frame.input(sample)) else {
             // After a long gap, the network's memory of what came before no longer fits.
             let set = finish()
-            net.reset()
+            forgetMotion()
             samples.append(sample)
             return set
         }
@@ -167,7 +174,13 @@ final class WorkoutEngine {
         frame = frame.otherWrist
         wrist = WristCheck()
         live.otherWrist = false
+        forgetMotion()
+    }
+
+    private func forgetMotion() {
         net.reset()
+        other.clear()
+        last = nil
     }
 
     private func step(_ x: [Float], at time: Double) -> DetectedSet? {
@@ -175,22 +188,28 @@ final class WorkoutEngine {
         guard let output = net.add(x) else { return nil }
         most = (max(most.active, output.active), max(most.peak, output.rep))
         outputTimes.append(time)
-        let closed = tracker.add(output)
-        live = Live(sensing: tracker.open != nil, otherWrist: wrist.otherWrist)
+        if other.add(output) == .stopped { otherArmEnd = self.time(other.end) }
+        let result = tracker.add(output).flatMap(finish)
+        live = Live(sensing: tracker.open != nil, otherWrist: wrist.otherWrist, otherArm: other.working, otherArmEnd: otherArmEnd)
         if let open = tracker.open, open.confirmed {
             let best = rank(open).first
             live.exercise = best.flatMap { $0.probability >= Self.nameThreshold ? $0.name : nil }
             live.reps = open.reps.count
             live.start = self.time(open.start)
         }
-        let result = closed.map(finish)
         trim()
         return result
     }
 
     func finish() -> DetectedSet? {
         live = Live()
-        return tracker.interrupt().map(finish)
+        return tracker.interrupt().flatMap(finish)
+    }
+
+    /// The next set stands on its own, whatever it looks like.
+    func forgetLast() {
+        last = nil
+        other.clear()
     }
 
     /// Summary of one labelled set, for teaching from Data Collection.
@@ -223,12 +242,23 @@ final class WorkoutEngine {
         net.normalized(set.features, weight: set.weight)
     }
 
-    private func finish(_ set: SetTracker.Open) -> DetectedSet {
-        let start = time(set.start), end = time(tracker.end)
-        return DetectedSet(start: start, end: end, repTimes: set.reps.map(time), guesses: rank(set),
-                           evidence: evidence(set),
-                           features: normalized(set),
-                           samples: samples.filter { $0.uptime >= start && $0.uptime <= end })
+    /// Nil when the set was only the other arm repeating the one before.
+    private func finish(_ set: SetTracker.Open) -> DetectedSet? {
+        let start = time(set.start), end = time(tracker.end), guesses = rank(set), evidence = evidence(set), features = normalized(set)
+        let name = guesses.first?.name ?? "", probability = guesses.first?.probability ?? 0
+        if let last, other.repeats(last.shape, set.reps), name == last.name || probability < Self.nameThreshold
+            && guesses.contains(where: { $0.name == last.name && $0.probability >= 0.2 }) {
+            otherArmEnd = end
+            other.clear()
+            return nil
+        }
+        otherArmEnd = nil
+        last = set.reps.count >= OtherArm.least && Exercises.otherArm(name) ? (name, other.shape(set.reps)) : nil
+        if last == nil { other.clear() } else if other.begin(set.reps) == .stopped { otherArmEnd = time(other.end) }
+        return DetectedSet(start: start, end: end, repTimes: set.reps.map(time), guesses: guesses, evidence: evidence, features: features,
+                           samples: samples.filter { $0.uptime >= start && $0.uptime <= end },
+                           doubt: memory.doubts(guesses, score: evidence, features: features, names: net.names, previous: previous),
+                           lean: set.lean)
     }
 
     /// Rest is not stored. Keep the open set, or just enough to back-date one.
