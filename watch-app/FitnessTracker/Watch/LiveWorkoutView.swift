@@ -351,8 +351,8 @@ private struct SetFields: View {
         Group {
             Button { answer(set.exercise) } label: {
                 VStack(spacing: -1) {
-                    Label(set.exercise, systemImage: "checkmark")
-                    Text("Tap to confirm").font(.caption2)
+                    Text(set.exercise)
+                    Label("Tap to confirm", systemImage: "checkmark").font(.caption2)
                 }
                 .recorderControl(selected: true, fill: .green)
             }
