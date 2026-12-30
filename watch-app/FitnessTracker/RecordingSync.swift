@@ -23,7 +23,7 @@ enum RecordingFiles {
     /// Guards against odd names from the other device.
     static func accepts(_ name: String) -> Bool {
         let parts = name.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
-        return parts.count == 2 && UUID(uuidString: parts[0])?.uuidString == parts[0] && (parts[1] == "csv" || extras.contains(parts[1]))
+        return parts.count == 2 && UUID(uuidString: parts[0])?.uuidString == parts[0] && (parts[1] == "csv" || extras.contains(parts[1]) || parts[1] == "summary")
     }
 
     #if os(watchOS)
@@ -59,6 +59,38 @@ enum RecordingFiles {
     }
 }
 
+struct WorkoutCompletion: Codable {
+    let setIDs: [UUID]
+    let savedAt: Date
+}
+
+struct LiveWorkoutStatus: Codable {
+    enum Phase: String, Codable { case ready, lifting, resting, interrupted, ended }
+
+    struct SetSummary: Codable, Identifiable {
+        let id: UUID
+        let exercise: String
+        let reps: Int
+        var pounds: Double? = nil
+
+        var weightText: String {
+            guard let pounds else { return "Weight not set" }
+            return pounds == 0 ? "Bodyweight" : "\(pounds.formatted(.number.precision(.fractionLength(0...2)))) lb"
+        }
+    }
+
+    let workout: UUID
+    let phase: Phase
+    let exercise: String?
+    let reps: Int
+    let since: Date?
+    let lastSet: SetSummary?
+    var completedSets: [SetSummary]? = nil
+
+    var sets: [SetSummary] { completedSets ?? lastSet.map { [$0] } ?? [] }
+    let updated: Date
+}
+
 final class RecordingSync: NSObject, ObservableObject, WCSessionDelegate {
     static let shared = RecordingSync()
     @Published var error: String?
@@ -75,7 +107,19 @@ final class RecordingSync: NSObject, ObservableObject, WCSessionDelegate {
         DispatchQueue.main.async {
             self.error = error?.localizedDescription
             #if os(watchOS)
-            if activationState == .activated { self.sendPending() }
+            if activationState == .activated {
+                self.sendPending()
+                Task { @MainActor in
+                    if let seconds = session.receivedApplicationContext["defaultRest"] as? Int,
+                       let revision = session.receivedApplicationContext["restRevision"] as? Double {
+                        LiveWorkout.shared.applyRestPreference(seconds: seconds, revision: revision)
+                    }
+                    LiveWorkout.shared.publishToPhone()
+                }
+            }
+            #else
+            self.receiveLive(session.receivedApplicationContext)
+            self.sendRestPreference()
             #endif
         }
     }
@@ -84,6 +128,42 @@ final class RecordingSync: NSObject, ObservableObject, WCSessionDelegate {
     @Published private(set) var pendingCount = 0
     private var sent: Set<String> = []       // an older phone app never confirms the newer kinds of files
     private var delivered = Set(UserDefaults.standard.stringArray(forKey: "delivered") ?? [])
+
+    func session(_ session: WCSession, didReceiveApplicationContext applicationContext: [String: Any]) {
+        guard let seconds = applicationContext["defaultRest"] as? Int,
+              let revision = applicationContext["restRevision"] as? Double else { return }
+        Task { @MainActor in LiveWorkout.shared.applyRestPreference(seconds: seconds, revision: revision) }
+    }
+
+    func publishLive(_ status: LiveWorkoutStatus) {
+        guard WCSession.isSupported(), WCSession.default.activationState == .activated,
+              let data = try? JSONEncoder().encode(status) else { return }
+        let session = WCSession.default
+        let defaults = UserDefaults.standard
+        let payload: [String: Any] = [
+            "liveWorkout": data,
+            "watchDefaultRest": defaults.object(forKey: "restTarget") as? Int ?? 90,
+            "watchRestRevision": defaults.double(forKey: "phoneRestRevision")
+        ]
+        try? session.updateApplicationContext(payload)
+        if session.isReachable { session.sendMessage(payload, replyHandler: nil, errorHandler: nil) }
+    }
+
+    func sessionReachabilityDidChange(_ session: WCSession) {
+        if session.isReachable { Task { @MainActor in LiveWorkout.shared.publishToPhone() } }
+    }
+
+    func session(_ session: WCSession, didReceiveMessage message: [String: Any],
+                 replyHandler: @escaping ([String: Any]) -> Void) {
+        guard let workout = (message["liveWorkoutID"] as? String).flatMap(UUID.init),
+              let set = (message["liveSetID"] as? String).flatMap(UUID.init),
+              let name = message["exercise"] as? String,
+              let reps = message["reps"] as? Int else { replyHandler(["saved": false]); return }
+        Task { @MainActor in
+            let saved = LiveWorkout.shared.correctFromPhone(workout: workout, set: set, name: name, reps: reps, pounds: message["pounds"] as? Double)
+            replyHandler(["saved": saved])
+        }
+    }
 
     // Keep originals until and after the phone confirms durable storage.
     func sendPending(retry: Bool = false, resendAll: Bool = false) {
@@ -155,6 +235,68 @@ final class RecordingSync: NSObject, ObservableObject, WCSessionDelegate {
     }
 
     #else
+    func setRestPreference(_ seconds: Int) {
+        UserDefaults.standard.set(seconds, forKey: "phoneDefaultRest")
+        UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "phoneRestRevision")
+        sendRestPreference()
+    }
+
+    private func sendRestPreference() {
+        let defaults = UserDefaults.standard
+        let revision = defaults.double(forKey: "phoneRestRevision")
+        guard revision > 0, WCSession.isSupported(),
+              WCSession.default.activationState == .activated else { return }
+        do {
+            try WCSession.default.updateApplicationContext([
+                "defaultRest": defaults.integer(forKey: "phoneDefaultRest"),
+                "restRevision": revision
+            ])
+        } catch { self.error = "Couldn’t sync the rest timer. \(error.localizedDescription)" }
+    }
+
+    @Published private(set) var liveWorkout: LiveWorkoutStatus?
+
+    private func receiveLive(_ payload: [String: Any]) {
+        guard let data = payload["liveWorkout"] as? Data,
+              let status = try? JSONDecoder().decode(LiveWorkoutStatus.self, from: data) else { return }
+        let watchRest = payload["watchDefaultRest"] as? Int
+        let revision = payload["watchRestRevision"] as? Double
+        DispatchQueue.main.async {
+            let defaults = UserDefaults.standard
+            if let watchRest, let revision, revision >= defaults.double(forKey: "phoneRestRevision") {
+                defaults.set(watchRest, forKey: "phoneDefaultRest")
+                defaults.set(revision, forKey: "confirmedRestRevision")
+            }
+            if let previous = self.liveWorkout, previous.updated >= status.updated { return }
+            self.liveWorkout = status
+        }
+    }
+
+    func session(_ session: WCSession, didReceiveApplicationContext applicationContext: [String: Any]) {
+        receiveLive(applicationContext)
+    }
+
+    func session(_ session: WCSession, didReceiveMessage message: [String: Any]) {
+        receiveLive(message)
+    }
+
+    func correctLiveSet(workout: UUID, set: UUID, exercise: String, reps: Int, pounds: Double?,
+                        completion: @escaping (Bool) -> Void) {
+        guard WCSession.isSupported(), WCSession.default.activationState == .activated,
+              WCSession.default.isReachable else { completion(false); return }
+        var message: [String: Any] = [
+            "liveWorkoutID": workout.uuidString, "liveSetID": set.uuidString,
+            "exercise": exercise, "reps": reps
+        ]
+        if let pounds { message["pounds"] = pounds }
+        WCSession.default.sendMessage(message, replyHandler: { reply in
+            let saved = reply["saved"] as? Bool == true
+            DispatchQueue.main.async { completion(saved) }
+        }, errorHandler: { _ in
+            DispatchQueue.main.async { completion(false) }
+        })
+    }
+
     /// Tells the watch about a name or weight fixed on the phone, so it learns from it.
     /// Only the latest set of a lift changes the weight the watch suggests next.
     func sendCorrection(_ entry: SetEntry, latest: Bool) {
@@ -164,7 +306,9 @@ final class RecordingSync: NSObject, ObservableObject, WCSessionDelegate {
         WCSession.default.transferUserInfo(fix)
     }
 
-    func sessionDidBecomeInactive(_ session: WCSession) {}
+    func sessionDidBecomeInactive(_ session: WCSession) {
+        DispatchQueue.main.async { self.liveWorkout = nil }
+    }
     func sessionDidDeactivate(_ session: WCSession) { session.activate() }
 
     func session(_ session: WCSession, didReceive file: WCSessionFile) {

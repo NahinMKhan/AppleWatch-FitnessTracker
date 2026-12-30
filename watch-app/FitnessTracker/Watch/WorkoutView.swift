@@ -77,6 +77,7 @@ struct WorkoutView: View {
                         Text("Off").tag(0)
                         ForEach([45, 60, 90, 120, 180, 240], id: \.self) { Text("\($0) s").tag($0) }
                     }
+                    .onChange(of: restTarget) { _, _ in LiveWorkout.shared.refreshRestPreference() }
                     Toggle("Tap every rep", isOn: $repTaps)
                     Text("One strong tap: set logged. Two: check the name. Three: rest is over. Four: tracking stopped.")
                         .font(.caption2).foregroundStyle(.secondary)

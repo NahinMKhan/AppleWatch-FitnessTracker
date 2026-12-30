@@ -15,6 +15,20 @@ struct SetEntry: Codable, Identifiable, Equatable {
     var eachSide: Bool?             // one arm at a time, so the work counts twice
     var checked = true              // false while the name is the watch's guess
     var edited = false
+    var reportedRIR: String?
+    var stopReason: String?
+    var predictedRepsInReserve: Int?
+
+    var reserveEstimate: String? {
+        guard !failedAttempt, !reportedZeroRIR,
+              let predicted = predictedRepsInReserve, predicted > 0 else { return nil }
+        return "Est. \(predicted.formatted(.number)) \(predicted == 1 ? "rep" : "reps") in reserve"
+    }
+
+    var failedAttempt: Bool { stopReason == "Failed next rep" }
+    var reportedZeroRIR: Bool {
+        reportedRIR == "0" || (reportedRIR == nil && note.components(separatedBy: " · ").contains("To failure"))
+    }
 
     var pounds: Double? {
         weight.map { unit == "kg" ? Measurement(value: $0, unit: UnitMass.kilograms).converted(to: .pounds).value : $0 }
@@ -51,10 +65,14 @@ extension SetEntry {
                   reps: f["completed_reps"].flatMap(Int.init), weight: f["weight"].flatMap(Double.init),
                   unit: f["unit"].flatMap { $0.isEmpty ? nil : $0 } ?? "lb", start: start,
                   end: f["end_utc"].flatMap(format.date(from:)) ?? start, checked: f["label_confirmed"] != "0" || f["name_sure"] == "1")
+        reportedRIR = f["reported_rir"].flatMap { $0.isEmpty ? nil : $0 }
+        stopReason = f["stop_reason"].flatMap { $0.isEmpty ? nil : $0 }
+        predictedRepsInReserve = f["predicted_reps_in_reserve"].flatMap(Int.init)
         var notes: [String] = []
         if let left = f["reported_rir"], !left.isEmpty {
             notes.append(left == "0" ? "To failure" : left == "1" ? "1 rep left" : left == "Unsure" ? "Reps left unsure" : "\(left) reps left")
         }
+        if failedAttempt { notes.append("Failed next rep") }
         if let slower = f["last_reps_slower_percent"], !slower.isEmpty { notes.append("Last reps \(slower)% slower") }
         if let end = f["end_trigger"], !["manual", "auto", ""].contains(end) { notes.append("Interrupted") }
         note = notes.joined(separator: " · ")
@@ -97,6 +115,70 @@ struct WorkoutEntry: Identifiable, Equatable {
         var order: [String] = []
         for set in sets where !order.contains(set.exercise) { order.append(set.exercise) }
         return order.map { name in (name, sets.filter { $0.exercise == name }) }
+    }
+}
+
+struct WorkoutHighlights {
+    enum RecordKind: String, CaseIterable {
+        case weight = "Weight PR"
+        case volume = "Volume PR"
+    }
+
+    struct Record: Identifiable {
+        let exercise: String
+        let kind: RecordKind
+        let pounds: Double
+        let setID: UUID?
+        var id: String { kind.rawValue + ":" + exercise }
+
+        var valueText: String { "\(pounds.formatted(.number.precision(.fractionLength(0...1)))) lb" }
+    }
+
+    let records: [Record]
+
+    init(workout: WorkoutEntry, history: [WorkoutEntry]) {
+        let previous = history.filter {
+            $0.start < workout.start && $0.sets.first?.person == workout.sets.first?.person
+        }
+        var weights: [String: Double] = [:]
+        var volumes: [String: Double] = [:]
+        for earlier in previous {
+            for (name, sets) in earlier.exercises {
+                if let weight = Self.topWeight(sets)?.pounds {
+                    weights[name] = max(weights[name, default: 0], weight)
+                }
+                if let volume = Self.totalVolume(sets) {
+                    volumes[name] = max(volumes[name, default: 0], volume)
+                }
+            }
+        }
+
+        var records: [Record] = []
+        for (name, sets) in workout.exercises {
+            if let previous = weights[name], let top = Self.topWeight(sets),
+               let weight = top.pounds, weight > previous {
+                records.append(Record(exercise: name, kind: .weight, pounds: weight, setID: top.id))
+            }
+            if let previous = volumes[name], let volume = Self.totalVolume(sets), volume > previous {
+                records.append(Record(exercise: name, kind: .volume, pounds: volume, setID: nil))
+            }
+        }
+        self.records = records
+    }
+
+    private static func topWeight(_ sets: [SetEntry]) -> SetEntry? {
+        sets.filter { $0.checked && ($0.reps ?? 0) > 0 && ($0.pounds ?? 0) > 0 }.max {
+            ($0.pounds ?? 0, $0.reps ?? 0) < ($1.pounds ?? 0, $1.reps ?? 0)
+        }
+    }
+
+    /// Only compare complete known volumes, in pounds, within a single workout.
+    private static func totalVolume(_ sets: [SetEntry]) -> Double? {
+        let logged = sets.filter { $0.reps != 0 }
+        guard !logged.isEmpty,
+              logged.allSatisfy({ $0.checked && ($0.reps ?? 0) > 0 && $0.pounds != nil }) else { return nil }
+        let volume = logged.reduce(0) { $0 + $1.volume }
+        return volume > 0 ? volume : nil
     }
 }
 

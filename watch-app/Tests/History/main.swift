@@ -40,6 +40,48 @@ single.eachSide = true; single.review.rir = "2"; single.slowdown = 29
 let sided = SetEntry(csv: single.csv(pulses: []))!
 precondition(sided.volume == 400 && sided.repsText == "10 reps each side" && sided.note == "2 reps left · Last reps 29% slower")
 precondition(entry.volume == 300 && entry.repsText == "10 reps" && entry.note.isEmpty)
+
+// Compare like lifts for the same person, and keep failed attempts separate from reported RIR.
+let summaryStart = base.addingTimeInterval(day)
+var failedCurl = recording("Bicep Curl", 35, 8, at: summaryStart, workout: monday)
+failedCurl.review.rir = "0"
+failedCurl.review.reason = .failed
+let failedEntry = SetEntry(csv: failedCurl.csv(pulses: []))!
+var zeroCurl = recording("Bicep Curl", 35, 7, at: summaryStart.addingTimeInterval(90), workout: monday)
+zeroCurl.review.rir = "0"
+let zeroEntry = SetEntry(csv: zeroCurl.csv(pulses: []))!
+var otherPerson = entry
+otherPerson.person = "someone else"
+otherPerson.weight = 90
+var unconfirmed = entry
+unconfirmed.checked = false
+unconfirmed.weight = 100
+let recap = WorkoutHighlights(workout: WorkoutEntry(sets: [failedEntry, zeroEntry]),
+                              history: [WorkoutEntry(sets: [entry]), WorkoutEntry(sets: [unconfirmed]),
+                                        WorkoutEntry(sets: [otherPerson])])
+precondition(recap.records.first(where: { $0.kind == .weight })?.setID == failedEntry.id)
+precondition(recap.records.first(where: { $0.kind == .volume })?.pounds == 525)
+precondition(WorkoutHighlights(workout: WorkoutEntry(sets: [failedEntry, zeroEntry]),
+                               history: [WorkoutEntry(sets: [entry, entry])]).records.map(\.kind) == [.weight])
+precondition(WorkoutHighlights(workout: WorkoutEntry(sets: [failedEntry]), history: []).records.isEmpty)
+let tiedWeight = recording("Bicep Curl", 30, 12, at: summaryStart, workout: monday)
+let volumeOnly = WorkoutHighlights(workout: WorkoutEntry(sets: [SetEntry(csv: tiedWeight.csv(pulses: []))!]),
+                                   history: [WorkoutEntry(sets: [entry])])
+precondition(volumeOnly.records.map(\.kind) == [.volume])
+precondition(volumeOnly.records.first?.pounds == 360)
+var estimated = entry
+estimated.predictedRepsInReserve = 2
+precondition(estimated.reserveEstimate == "Est. 2 reps in reserve")
+estimated.predictedRepsInReserve = 1
+precondition(estimated.reserveEstimate == "Est. 1 rep in reserve")
+estimated.predictedRepsInReserve = 0
+precondition(estimated.reserveEstimate == nil)
+var conflict = failedEntry
+conflict.predictedRepsInReserve = 2
+precondition(conflict.reserveEstimate == nil && conflict.note == "To failure · Failed next rep")
+conflict = zeroEntry
+conflict.predictedRepsInReserve = 1
+precondition(conflict.reserveEstimate == nil && conflict.note == "To failure")
 // Turned on for a recording from before the column existed, it still reaches the export.
 let bench = recording("Bench Press", 100, 5, at: base, workout: monday).csv(pulses: []).split(separator: "\n", omittingEmptySubsequences: false)
 let oldFile = bench.map { line in line.isEmpty ? "" : line.split(separator: ",", omittingEmptySubsequences: false).dropLast(2).joined(separator: ",") }.joined(separator: "\n")

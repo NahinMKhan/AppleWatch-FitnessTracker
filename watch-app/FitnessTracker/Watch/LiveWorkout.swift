@@ -33,6 +33,7 @@ final class LiveWorkout: ObservableObject {
     @Published private(set) var restOver = false
     /// Sets in the workout that was just saved, until the next one starts.
     @Published private(set) var saved: Int?
+    private var savedSetIDs: [UUID] = []
     @Published private(set) var startedAt: Date?
     @Published private(set) var endedAt: Date?
     /// Set while no motion arrives. The screen must say so instead of showing a rest timer.
@@ -195,6 +196,7 @@ final class LiveWorkout: ObservableObject {
         phase = .running
         endedAt = nil
         saved = nil
+        savedSetIDs = []
         WKInterfaceDevice.current().play(.start)
         if resuming {
             startedAt = health?.startDate ?? log.sets.first?.start ?? Date()
@@ -223,6 +225,7 @@ final class LiveWorkout: ObservableObject {
         })
         watchForQuiet()
         watchMotion()
+        publishToPhone()
     }
 
     private func update(_ new: WorkoutEngine.Live, _ done: DetectedSet?) {
@@ -236,6 +239,7 @@ final class LiveWorkout: ObservableObject {
         if start != nil { restAlert?.cancel(); restStart = nil }
         if let done { add(done) }
         followOtherArm(from: old, to: new, closed: done != nil)
+        if old != new || done != nil { publishToPhone() }
     }
 
     /// Rest begins once both arms are done.
@@ -314,6 +318,19 @@ final class LiveWorkout: ObservableObject {
         if let restStart { beginRest(from: restStart) }
     }
 
+    func applyRestPreference(seconds: Int, revision: Double) {
+        guard [0, 45, 60, 90, 120, 180, 240].contains(seconds),
+              revision.isFinite, revision > defaults.double(forKey: "phoneRestRevision") else { return }
+        defaults.set(revision, forKey: "phoneRestRevision")
+        defaults.set(seconds, forKey: "restTarget")
+        refreshRestPreference()
+    }
+
+    func refreshRestPreference() {
+        if phase == .running, let restStart { beginRest(from: restStart) }
+        publishToPhone()
+    }
+
     /// Forgetting to end a workout should not drain the battery or spoil its length.
     private func watchForQuiet() {
         watchdog = Task { [weak self] in
@@ -348,7 +365,7 @@ final class LiveWorkout: ObservableObject {
     /// Core Motion can go silent without an error, for example after the watch left the wrist.
     private func watchMotion() {
         sentry = Task { [weak self] in
-            var watch = MotionWatch(), tick = MotionSource.now, minute = tick
+            var watch = MotionWatch(), tick = MotionSource.now, minute = tick, update = tick
             watch.woke(at: tick + 10)        // the first time, the system asks for permission
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(1))
@@ -372,6 +389,10 @@ final class LiveWorkout: ObservableObject {
                     self.blindSince = watch.blind ? Date(timeIntervalSinceNow: self.source.fresh - now) : nil
                     self.diary?.event(watch.blind ? "blind" : "motion is back", session: state)
                     if watch.blind { tap(.lost); Alerts.shared.blind() } else { Alerts.shared.seeing() }
+                }
+                if now - update >= 5 {
+                    self.publishToPhone()
+                    update = now
                 }
                 if now - minute >= 60 {
                     self.diary?.minute(self.source.takeHealth(), seconds: now - minute, most: self.stream?.takeMost(), session: state)
@@ -397,6 +418,37 @@ final class LiveWorkout: ObservableObject {
         diary?.event("switched to the \(rightWrist ? "right" : "left") wrist")
         stream?.switchWrist()
         live.otherWrist = false
+    }
+
+    func publishToPhone() {
+        let state: LiveWorkoutStatus.Phase
+        if phase != .running { state = .ended }
+        else if blindSince != nil { state = .interrupted }
+        else if liveStart != nil { state = .lifting }
+        else if log.sets.last != nil { state = .resting }
+        else { state = .ready }
+        let completed = log.sets.map {
+            LiveWorkoutStatus.SetSummary(id: $0.id, exercise: $0.exercise, reps: $0.reps, pounds: $0.load?.pounds.weight)
+        }
+        RecordingSync.shared.publishLive(LiveWorkoutStatus(
+            workout: recorder.workout.id, phase: state, exercise: live.exercise, reps: live.reps,
+            since: state == .lifting ? liveStart : restStart, lastSet: completed.last, completedSets: completed, updated: Date()
+        ))
+    }
+
+    func correctFromPhone(workout: UUID, set: UUID, name: String, reps: Int, pounds: Double?) -> Bool {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard phase == .running, workout == recorder.workout.id, let prior = log[set],
+              Exercises.valid(name), (0...500).contains(reps),
+              pounds.map({ (0...3500).contains($0) }) ?? true else { return false }
+        if prior.exercise != name {
+            if !SetView.exercises.contains(name) { _ = recorder.addExercise(name) }
+            rename(set, to: name)
+        }
+        setReps(reps, for: set)
+        if let pounds { setLoad(Load(weight: pounds), for: set) }
+        publishToPhone()
+        return true
     }
 
     // MARK: Corrections
@@ -493,6 +545,7 @@ final class LiveWorkout: ObservableObject {
         guard phase == .running else { return }
         source.stop()
         phase = .summary
+        publishToPhone()
         endedAt = date ?? Date()
         WKInterfaceDevice.current().play(.stop)
         if let last = stream?.finish() {
@@ -522,6 +575,7 @@ final class LiveWorkout: ObservableObject {
                     try recording.csv(pulses: pulses).write(to: url, atomically: true, encoding: .utf8)
                     RecordingFiles.excludeFromBackup(url)
                 }.value
+                savedSetIDs.append(recording.id)
                 recorder.finishLive(recording)
                 log.remove(set.id)
                 Drafts.remove(set.id)
@@ -536,6 +590,13 @@ final class LiveWorkout: ObservableObject {
             for (name, load) in loads { recorder.remember(load, for: name) }
             await closing?.value
             RecordingFiles.finishWorkouts()
+            if !savedSetIDs.isEmpty {
+                let summary = WorkoutCompletion(setIDs: savedSetIDs, savedAt: Date())
+                let file = URL.documentsDirectory.appendingPathComponent(recorder.workout.id.uuidString + ".summary")
+                if let data = try? JSONEncoder().encode(summary), (try? data.write(to: file, options: .atomic)) != nil {
+                    RecordingFiles.excludeFromBackup(file)
+                }
+            }
             close()
             if count > 0 { saved = count; WKInterfaceDevice.current().play(.success) }
             RecordingSync.shared.sendPending()

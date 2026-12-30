@@ -69,7 +69,7 @@ private struct WholeWorkout: Identifiable {
     let bytes: Int64
 
     static func all() -> [WholeWorkout] {
-        let extras = ((try? RecordingFiles.pending()) ?? []).filter { $0.pathExtension != "csv" }
+        let extras = ((try? RecordingFiles.pending()) ?? []).filter { RecordingFiles.extras.contains($0.pathExtension) }
         return Dictionary(grouping: extras) { $0.deletingPathExtension() }.map { name, files in
             let facts = files.compactMap { try? $0.resourceValues(forKeys: [.creationDateKey, .fileSizeKey]) }
             return WholeWorkout(id: name, files: files, date: start(files) ?? facts.compactMap(\.creationDate).min() ?? .distantPast,
@@ -109,11 +109,11 @@ struct RecordingsView: View {
                 } else { ProgressView() }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color.black.ignoresSafeArea())
+            .phoneBackdrop()
             .navigationTitle("Recordings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Close", role: .cancel) { dismiss() }.tint(Style.negative) }
                 if let files, !files.isEmpty {
                     ToolbarItem(placement: .primaryAction) { share(files) { Text("Export all") } }
                 }
@@ -163,7 +163,7 @@ struct RecordingsView: View {
         return List {
             Section {
                 LabeledContent("Space used", value: bytes.formatted(.byteCount(style: .file)))
-                Button("Delete motion files", role: .destructive) { deleting = true }
+                Button("Delete motion files", role: .destructive) { deleting = true }.tint(Style.negative)
             }
             .listRowBackground(Style.surface)
             if !whole.isEmpty {

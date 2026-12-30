@@ -10,12 +10,21 @@ final class HistoryStore: ObservableObject {
     @Published private(set) var history = History()
     @Published private(set) var workouts: [WorkoutEntry] = []
     @Published var error: String?
+    @Published private(set) var workoutReady: UUID?
+    private var completionDate: Date?
     /// Only matters when several people share the watch.
     @Published var person: String? { didSet { refresh() } }
 
-    private let url = URL.applicationSupportDirectory.appendingPathComponent("history.json")
+    private let url: URL
 
-    private init() {
+    private init(url: URL = URL.applicationSupportDirectory.appendingPathComponent("history.json"),
+                 initialHistory: History? = nil) {
+        self.url = url
+        if let initialHistory {
+            history = initialHistory
+            refresh()
+            return
+        }
         do {
             if FileManager.default.fileExists(atPath: url.path) {
                 history = try JSONDecoder().decode(History.self, from: Data(contentsOf: url))
@@ -29,6 +38,15 @@ final class HistoryStore: ObservableObject {
         refresh()
         importRecordings()
     }
+
+    #if DEBUG
+    static func preview(history: History) -> HistoryStore {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+            .appendingPathComponent("history.json")
+        return HistoryStore(url: url, initialHistory: history)
+    }
+    #endif
 
     private func refresh() { workouts = history.workouts(person: person) }
 
@@ -44,19 +62,65 @@ final class HistoryStore: ObservableObject {
     func importRecordings() {
         let known = history
         Task {
-            let found = await Task.detached { () -> [SetEntry] in
+            let (found, completions) = await Task.detached {
                 let files = (try? RecordingFiles.all()) ?? []
-                return files.compactMap { file in
+                let recordings: [SetEntry] = files.compactMap { file in
                     guard let id = UUID(uuidString: file.deletingPathExtension().lastPathComponent), !known.knows(id),
                           let reader = try? FileHandle(forReadingFrom: file) else { return nil }
                     defer { try? reader.close() }
                     let head = (try? reader.read(upToCount: 4096)) ?? Data()
                     return SetEntry(csv: String(decoding: head, as: UTF8.self))
                 }
+                let cutoff = Date().addingTimeInterval(-86400)
+                let summaries = ((try? RecordingFiles.pending()) ?? []).filter { $0.pathExtension == "summary" }
+                let completions: [WorkoutCompletion] = summaries.compactMap {
+                    guard let data = try? Data(contentsOf: $0),
+                          let summary = try? JSONDecoder().decode(WorkoutCompletion.self, from: data),
+                          summary.savedAt >= cutoff else { return nil }
+                    return summary
+                }
+                return (recordings, completions)
             }.value
-            guard !found.isEmpty else { return }
-            found.forEach { history.add($0) }
-            save()
+            if !found.isEmpty {
+                found.forEach { history.add($0) }
+                save()
+            }
+            offerSummary(from: completions)
+        }
+    }
+
+    private func offerSummary(from completions: [WorkoutCompletion]) {
+        let dismissed = UserDefaults.standard.double(forKey: "dismissedWorkoutSummary")
+        let latest = completions.filter { summary in
+            summary.savedAt.timeIntervalSince1970 > dismissed
+                && summary.setIDs.allSatisfy(history.knows)
+                && summary.setIDs.contains { history.entries[$0] != nil }
+        }.max { $0.savedAt < $1.savedAt }
+        guard let latest, completionDate.map({ latest.savedAt > $0 }) ?? true else { return }
+        workoutReady = latest.setIDs.first { history.entries[$0] != nil }
+        completionDate = latest.savedAt
+    }
+
+    func dismissSummary() {
+        if let completionDate {
+            UserDefaults.standard.set(completionDate.timeIntervalSince1970, forKey: "dismissedWorkoutSummary")
+        }
+        workoutReady = nil
+        completionDate = nil
+    }
+
+    /// Records a phone-only session without creating raw watch files or sending corrections.
+    func saveManualWorkout(_ entries: [SetEntry]) -> Bool {
+        var updated = history
+        entries.forEach { updated.add($0) }
+        do {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try JSONEncoder().encode(updated).write(to: url, options: .atomic)
+            history = updated
+            refresh()
+            return true
+        } catch {
+            return false
         }
     }
 
@@ -80,6 +144,9 @@ final class HistoryStore: ObservableObject {
         entry.start = last.end.addingTimeInterval(1)
         entry.end = entry.start
         entry.note = ""
+        entry.reportedRIR = nil
+        entry.stopReason = nil
+        entry.predictedRepsInReserve = nil
         entry.edited = true
         entry.checked = true
         history.add(entry)
