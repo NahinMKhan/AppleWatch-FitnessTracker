@@ -60,6 +60,7 @@ final class MotionRecorder: NSObject, ObservableObject {
         library = defaults.data(forKey: profileKey).flatMap {
             try? JSONDecoder().decode(ExerciseLibrary.self, from: $0)
         } ?? ExerciseLibrary()
+        library.names.removeAll(where: Exercises.all.contains)      // someone added it before the app had it
         memory = defaults.data(forKey: memoryKey).flatMap {
             try? JSONDecoder().decode(PersonalMemory.self, from: $0)
         } ?? PersonalMemory()
@@ -375,7 +376,7 @@ final class MotionRecorder: NSObject, ObservableObject {
             return WorkoutEngine.features(of: Recording.samples(csv: csv), net: net, frame: frame)
         }).value else { return }
         memory = memory.matching(net.id)
-        memory.learn(exercise, features: features)
+        memory.correct(exercise, features: features)
     }
 
     func finishLive(_ set: Recording) {

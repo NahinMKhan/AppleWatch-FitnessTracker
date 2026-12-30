@@ -274,11 +274,16 @@ final class LiveWorkout: ObservableObject {
         guard phase == .running else { return }
         Alerts.shared.stillLifting()
         if set.needsCheck && !asked {
-            Taps.check.play()
+            tap(.check)
             Alerts.shared.ask(about: set, names: suggestions(for: set))
         } else {
-            Taps.logged.play()
+            tap(.logged)
         }
+    }
+
+    private func tap(_ taps: Taps) {
+        diary?.event("\(taps) taps")
+        taps.play()
     }
 
     private func beginRest(from end: Date) {
@@ -293,7 +298,7 @@ final class LiveWorkout: ObservableObject {
             try? await Task.sleep(for: .seconds(left))
             guard !Task.isCancelled, let self, self.restStart != nil else { return }
             self.restOver = true
-            Taps.restOver.play()
+            tap(.restOver)
         }
     }
 
@@ -325,7 +330,7 @@ final class LiveWorkout: ObservableObject {
                 if quiet >= Self.quietMinutes && !asked {
                     asked = true
                     Alerts.shared.askToEnd(minutes: Int(Self.quietMinutes))
-                    Taps.check.play()
+                    tap(.check)
                 }
                 if quiet >= 2 * Self.quietMinutes {
                     self.end(at: cut ?? self.log.sets.last?.end)
@@ -366,7 +371,7 @@ final class LiveWorkout: ObservableObject {
                 if watch.blind != (self.blindSince != nil) {
                     self.blindSince = watch.blind ? Date(timeIntervalSinceNow: self.source.fresh - now) : nil
                     self.diary?.event(watch.blind ? "blind" : "motion is back", session: state)
-                    if watch.blind { Taps.lost.play(); Alerts.shared.blind() } else { Alerts.shared.seeing() }
+                    if watch.blind { tap(.lost); Alerts.shared.blind() } else { Alerts.shared.seeing() }
                 }
                 if now - minute >= 60 {
                     self.diary?.minute(self.source.takeHealth(), seconds: now - minute, most: self.stream?.takeMost(), session: state)

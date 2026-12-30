@@ -73,6 +73,16 @@ history.add(entry)
 history.update(fixed)
 history.add(entry)
 precondition(history.entries[entry.id]!.exercise == "Skull Crushers" && history.entries[entry.id]!.edited)
+// A crunch without weight that turns out to be a cable crunch has no weight yet.
+var crunch = entry
+crunch.exercise = "Ab Crunches"; crunch.weight = 0
+history.update(crunch)
+crunch.exercise = "Sit Ups"
+history.update(crunch)
+precondition(history.entries[entry.id]!.weight == 0)
+crunch.exercise = "Cable Crunches"
+history.update(crunch)
+precondition(history.entries[entry.id]!.weight == nil)
 history.remove(entry.id)
 history.add(entry)
 precondition(history.entries.isEmpty && history.knows(entry.id))

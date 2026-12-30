@@ -87,7 +87,8 @@ network itself changes only when it is retrained.
 ## What it finds hard
 
 - **Lifts that keep the wrist still**, such as leg press. Add these by hand.
-- **Exercises that feel alike at the wrist**, such as similar cable movements.
+- **Exercises that feel alike at the wrist**, such as cable crunches and pulldowns. For curls
+  the watch also uses gravity, which shows whether your palm or your thumb points up.
 - **Very heavy sets.** Two or three reps are sometimes missed, and singles nearly always.
 - **The end of a set.** Putting the weight back can look like one more rep.
 - **One arm or two.** The lifting arm does the same in both. The watch can only notice what
@@ -102,4 +103,5 @@ network itself changes only when it is retrained.
 | Finding sets and counting reps | [`decode.py`](../ml/src/seamless/decode.py) | [`SetTracker.swift`](../watch-app/FitnessTracker/Watch/SetTracker.swift) |
 | Noticing the other arm | [`otherarm.py`](../ml/src/seamless/otherarm.py) | [`OtherArm.swift`](../watch-app/FitnessTracker/Watch/OtherArm.swift) |
 | Wrist adjustment, combining it all | [`frames.py`](../ml/src/seamless/frames.py) | [`WorkoutEngine.swift`](../watch-app/FitnessTracker/Watch/WorkoutEngine.swift) |
+| Telling curls apart by the turn of the forearm | [`grip.py`](../ml/src/seamless/grip.py) | [`WorkoutEngine.swift`](../watch-app/FitnessTracker/Watch/WorkoutEngine.swift) |
 | Learning from your corrections | | [`PersonalMemory.swift`](../watch-app/FitnessTracker/Watch/PersonalMemory.swift) |

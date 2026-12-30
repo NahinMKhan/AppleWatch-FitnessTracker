@@ -6,15 +6,21 @@ import WatchKit
 /// when tracking stopped.
 enum Taps: Int {
     case logged = 1, check, restOver, lost
+    private static let gap = 0.65
 
+    /// Not `.notification`: it feels like any other app's, and it is so long, above all with
+    /// Prominent Haptics on, that each tap would cut off the one before. This one is over in 0.6 s.
     @MainActor func play() {
         Task {
             for i in 0..<rawValue {
-                if i > 0 { try? await Task.sleep(for: .milliseconds(650)) }
-                WKInterfaceDevice.current().play(.notification)
+                if i > 0 { try? await Task.sleep(for: .seconds(Self.gap)) }
+                WKInterfaceDevice.current().play(.directionUp)
             }
         }
     }
+
+    /// Shows a notification once these taps are over, because its own haptic would hide them.
+    var after: UNTimeIntervalNotificationTrigger { .init(timeInterval: Double(rawValue) * Self.gap + 0.5, repeats: false) }
 
     /// One light tap per repetition, for people who turn it on.
     @MainActor static func rep() { WKInterfaceDevice.current().play(.click) }
@@ -50,7 +56,7 @@ final class Alerts: NSObject {
         content.sound = .default
         content.categoryIdentifier = category
         content.userInfo = ["set": set.id.uuidString]
-        center.add(UNNotificationRequest(identifier: "check", content: content, trigger: nil))
+        center.add(UNNotificationRequest(identifier: "check", content: content, trigger: Taps.check.after))
     }
 
     func askToEnd(minutes: Int) {
@@ -60,7 +66,7 @@ final class Alerts: NSObject {
         content.body = "No sets for \(minutes) minutes."
         content.sound = .default
         content.categoryIdentifier = Self.end
-        center.add(UNNotificationRequest(identifier: Self.end, content: content, trigger: nil))
+        center.add(UNNotificationRequest(identifier: Self.end, content: content, trigger: Taps.check.after))
     }
 
     func blind() {
@@ -68,24 +74,30 @@ final class Alerts: NSObject {
         content.title = "Not tracking"
         content.body = "The motion sensors stopped. The app keeps trying to restart them."
         content.sound = .default
-        center.add(UNNotificationRequest(identifier: "blind", content: content, trigger: nil))
+        center.add(UNNotificationRequest(identifier: "blind", content: content, trigger: Taps.lost.after))
     }
 
-    func seeing() { center.removeDeliveredNotifications(withIdentifiers: ["blind"]) }
+    func seeing() { remove("blind") }
 
     func clear() {
         asked = nil
-        center.removeDeliveredNotifications(withIdentifiers: ["check", Self.end, "blind"])
+        remove("check", Self.end, "blind")
     }
 
     /// The question stays until it is answered, even when more sets follow.
     func answered(_ id: UUID) {
         guard asked == id else { return }
         asked = nil
-        center.removeDeliveredNotifications(withIdentifiers: ["check"])
+        remove("check")
     }
 
-    func stillLifting() { center.removeDeliveredNotifications(withIdentifiers: [Self.end]) }
+    func stillLifting() { remove(Self.end) }
+
+    /// Also those still waiting for the taps to finish.
+    private func remove(_ ids: String...) {
+        center.removePendingNotificationRequests(withIdentifiers: ids)
+        center.removeDeliveredNotifications(withIdentifiers: ids)
+    }
 }
 
 extension Alerts: UNUserNotificationCenterDelegate {

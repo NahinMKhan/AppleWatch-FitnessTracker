@@ -13,6 +13,7 @@ For a plain-language version with drawings, see [how the watch recognizes your w
 | Network: is a set under way, which exercise, did a rep just end | `model.py` | `MotionNet.swift` |
 | Open and close sets, count reps by rhythm | `decode.py` | `SetTracker.swift` |
 | Notice the other arm working after a set | `otherarm.py` | `OtherArm.swift` |
+| How the forearm is turned, to tell curls and pushdowns apart | `grip.py` | `Grip` |
 | Combine with this person's confirmed sets | | `PersonalMemory.swift` |
 
 Input is total acceleration and rotation at 25 Hz. Output comes every 0.16 s and
@@ -38,6 +39,11 @@ above that if another name has at least 5% and the person never confirmed the fi
 never confirmed the other and the set matches their own poorly. When the exercise changes, it
 also asks if two exercises they confirmed look alike.
 
+The public labels call every curl "Bicep Curl", so gravity picks between Bicep, Hammer and Reverse Curl
+by which way the palm faces while the hand is above the elbow. It also counts against names whose grip
+doesn't fit, by at most 20 to 1. Cable crunches look like a pulldown to a wrist, and a flat bench press
+like a machine press, so those are only offered as a second guess and learned from an answer.
+
 ## Accuracy
 
 Hands-free results on people who were not in training. Nobody told the network
@@ -59,7 +65,8 @@ files stop on the last rep, so three seconds of a still arm were added to those.
   within one at 92 to 93%. About one correction in three makes a count worse.
 - The other arm: after 23 one-arm rows and kickbacks the watch noticed it 19 times, with no
   false alarm in 177 other sets. Curls are left out, because they caused all false alarms in
-  an earlier version. No dataset has one-arm cable work, so that is untested.
+  an earlier version. In a later gym session it noticed none of five one-arm cable raises
+  and hammer curls, because the resting arm didn't move.
 - Heavy sets: with 534 real sets cut to the first or last few reps, the watch logged 89% of
   triples, 60% of doubles and 4% of singles. These are simulated.
 - A set appears on screen a median 9 seconds after it starts.
@@ -169,6 +176,9 @@ hands-free workout and prints what the watch would have logged.
 
 - Different exercises can move the wrist the same way. An incline dumbbell press
   looks like a shoulder press until the watch has learned yours.
+- The turn of the forearm assumes the watch sits on the back of the wrist. Worn on the inside,
+  curls and pushdowns are asked about more often. The angle for hammer curls rests on two labeled
+  sets and unlabeled thumb-up curls in MM-Fit, and reverse curls have no real example yet.
 - Exercises that keep the wrist still, such as leg press or planks, are not detected.
 - Counts are most often off by one at the first or last rep, where getting into
   position looks like a rep.

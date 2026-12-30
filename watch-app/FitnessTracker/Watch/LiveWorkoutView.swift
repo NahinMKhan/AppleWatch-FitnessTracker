@@ -349,9 +349,15 @@ private struct SetFields: View {
     /// While the watch is unsure every likely name is a button, best first, and one tap answers.
     private var question: some View {
         Group {
-            Button { answer(set.exercise) } label: { Text(set.exercise).recorderControl(selected: true, fill: .green) }
-                .accessibilityLabel("Yes, \(set.exercise)")
-                .doubleTap()
+            Button { answer(set.exercise) } label: {
+                VStack(spacing: -1) {
+                    Text(set.exercise)
+                    Label("Tap to confirm", systemImage: "checkmark").font(.caption2)
+                }
+                .recorderControl(selected: true, fill: .green)
+            }
+            .accessibilityLabel("Yes, \(set.exercise)")
+            .doubleTap()
             ForEach(suggestions, id: \.self) { name in
                 Button { answer(name) } label: { Text(name).recorderControl() }
             }

@@ -13,7 +13,7 @@ struct ExerciseLibrary: Codable {
 
     var profiles: [String: String] {
         var result = [String: String]()
-        for name in Set(names) {
+        for name in Set(names).union(errors.keys) {
             if let history = errors[name], !history.isEmpty {
                 func cost(_ profile: String) -> Int {
                     history.reduce(0) { $0 + ($1[profile] ?? 100) }

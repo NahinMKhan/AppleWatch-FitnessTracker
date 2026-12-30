@@ -14,18 +14,21 @@ from align import bounds, job
 from evaluate import watch_csv
 from frames import NAMES
 
+SAME = {'Hammer Curl': 'Bicep Curl', 'Reverse Curl': 'Bicep Curl'}      # grip.py tells them apart
+
 
 def read(folder):
     for path in sorted(Path(folder).glob('*.csv')):
         with path.open() as f:
             row = next(csv.DictReader(f), None)
-        if not row or row.get('label') not in NAMES or row.get('label_confirmed') == '0' or row.get('recording_mode') == 'manual':
+        name = SAME.get(row['label'], row['label']) if row and row.get('label') else None
+        if name not in NAMES or row.get('label_confirmed') == '0' or row.get('recording_mode') == 'manual':
             continue
         reps = int(row['completed_reps']) if (row.get('completed_reps') or '').isdigit() else -1
         x = watch_csv(path)
         yield dict(source='own', person=row.get('participant_id', ''), side='', name=path.stem, x=x,
-                   active=np.full(len(x), -1, 'i1'), label=np.full(len(x), NAMES.index(row['label']), 'i2'),
-                   sets=[(0, len(x), NAMES.index(row['label']), reps, row['label'])], split='own', flip='')
+                   active=np.full(len(x), -1, 'i1'), label=np.full(len(x), NAMES.index(name), 'i2'),
+                   sets=[(0, len(x), NAMES.index(name), reps, row['label'])], split='own', flip='')
 
 
 def main(data, reps, model, folder, out, out_reps):

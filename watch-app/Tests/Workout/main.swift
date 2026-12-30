@@ -243,7 +243,62 @@ for i in 0..<20 { memory.learn("Dips", features: [Float(i)]) }
 precondition(memory.examples["Dips"]!.count == PersonalMemory.limit)
 memory.learn("Dips", features: [.nan])
 precondition(memory.examples["Dips"]!.allSatisfy { !$0[0].isNaN })
+// Answers from before Hammer Curl and Cable Crunches had names may mean those, so they go once.
+var before = memory
+for name in ["Bicep Curl", "Ab Crunches", "Squats"] { before.learn(name, features: style) }
+var earlier = try JSONSerialization.jsonObject(with: JSONEncoder().encode(before)) as! [String: Any]
+precondition(earlier.removeValue(forKey: "knows") != nil && before.matching(net.id) == before)
+let updated = try JSONDecoder().decode(PersonalMemory.self, from: JSONSerialization.data(withJSONObject: earlier)).matching(net.id)
+precondition(Set(updated.examples.keys) == ["Dips", "Squats"] && updated.matching(net.id) == updated)
+// A name fixed on the phone replaces the old answer, although the features differ a little, and only that one.
+var phone = PersonalMemory()
+phone.learn("Bicep Curl", features: style); phone.learn("Bicep Curl", features: style.map { $0 + 0.4 })
+phone.correct("Hammer Curl", features: style.map { $0 + 0.07 })
+precondition(phone.examples["Bicep Curl"]! == [style.map { $0 + 0.4 }] && phone.examples["Hammer Curl"]!.count == 1)
 print("Personal memory checks passed")
+
+// The turn of the forearm tells curls and pushdowns apart, however the watch is worn.
+func posture(_ turn: Double, up: Double = 0.3, before: Double = 0.9) -> [Sample] {     // 3 s before, then 10 s of set
+    (0..<82).map { i in
+        let x = i < 20 ? before : -up, side = (1 - x * x).squareRoot(), a = turn * .pi / 180
+        return Sample(uptime: Double(i) * 0.16, values: [0, 0, 0, 0, 0, 0, x, side * sin(a), side * cos(a), 0, 0, 0, 1])
+    }
+}
+func held(_ s: [Sample], _ frame: WristFrame = left) -> Grip? { Grip(s.map(frame.gravity), reps: [32, 44, 56, 68, 80]) }
+for turn in [-60.0, 10, 95, 150] {
+    let s = posture(turn), grip = held(s)!
+    precondition(abs(grip.turn - turn) < 0.01 && !grip.raised && held(posture(turn, before: -0.2))!.raised)
+    precondition(held(s.map(mirrored), WristFrame(rightWrist: true)) == grip && held(s.map(turned), WristFrame(turned: true)) == grip)
+    precondition(held(s.map(mirrored).map(turned), WristFrame(rightWrist: true, turned: true)) == grip)
+}
+// An arm that hangs, points up or keeps turning has no grip to speak of, nor does a single repetition.
+precondition(held(posture(90, up: -0.5)) == nil && held(posture(90, up: 0.9)) == nil)
+precondition(held((0..<82).map { posture(Double($0) * 45)[$0] }) == nil)
+precondition(Grip(posture(90).map(left.gravity), reps: [32]) == nil && Grip(posture(90).map(left.gravity), reps: [32, 99]) == nil)
+let grips = ["Bicep Curl", "Tricep Pushdowns", "Skull Crushers", "Lat Pulldowns"]
+func first(_ turn: Double?, _ p: [Double], raised: Bool = false, _ m: PersonalMemory = PersonalMemory(), _ x: [Float] = other) -> (name: String, asks: Bool) {
+    let score = p.map { log($0) }, grip = turn.map { Grip(turn: $0, raised: raised) }
+    let g = m.rank(score: score, features: x, names: grips, previous: nil, grip: grip)
+    precondition(abs(g.reduce(0) { $0 + $1.probability } - 1) < 1e-6)
+    return (g[0].name, m.doubts(g, score: score, features: x, names: grips, previous: nil, grip: grip))
+}
+let curling = [0.97, 0.01, 0.01, 0.01]
+precondition(first(nil, curling) == ("Bicep Curl", false) && first(20, curling) == ("Bicep Curl", false))
+precondition(first(95, curling) == ("Hammer Curl", true) && first(160, curling) == ("Reverse Curl", true))    // asked about once
+precondition(first(20, curling, raised: true) == ("Bicep Curl", false))                       // a preacher bench
+precondition(first(145, [0.75, 0.2, 0.01, 0.04], raised: true).name == "Tricep Pushdowns")     // the hand starts up at the cable
+let lying = [0.2, 0.02, 0.7, 0.08]             // an angled bar, a straight one, and a thumb that points up
+precondition(first(-60, lying).name == "Skull Crushers" && first(5, lying).name == "Skull Crushers" && first(95, lying).name == "Hammer Curl")
+precondition(first(45, curling) == ("Bicep Curl", false))      // half-turned dumbbells
+precondition(first(10, [0.01, 0.01, 0.01, 0.97]).name == "Lat Pulldowns")                     // no say about the rest
+// One answer is enough, and whoever calls it a bicep curl is believed.
+var hammer = PersonalMemory(), plain = PersonalMemory()
+hammer.learn("Hammer Curl", features: style); plain.learn("Bicep Curl", features: style)
+precondition(first(95, curling, hammer, style) == ("Hammer Curl", false) && first(95, curling, plain, style) == ("Bicep Curl", false))
+// Both learned and close together, but the grip leaves no doubt.
+plain.learn("Hammer Curl", features: style.map { $0 + 0.02 })
+precondition(first(10, curling, plain, style) == ("Bicep Curl", false) && first(60, curling, plain, style).asks)
+print("Grip checks passed")
 
 // The set log: guesses, corrections that settle other sets, weights and sets added by hand.
 func found(_ names: [(String, Double)], at time: Double, features: [Float] = [0], evidence: [Double] = [], reps: Int = 8) -> LoggedSet {
@@ -251,6 +306,19 @@ func found(_ names: [(String, Double)], at time: Double, features: [Float] = [0]
                         guesses: names.map { Guess(name: $0.0, probability: $0.1) }, evidence: evidence, features: features, samples: [])
     return LoggedSet(found: d, start: Date(timeIntervalSince1970: time), end: Date(timeIntervalSince1970: time + 20))
 }
+// Names the network can't say are offered beside the one it says instead, unless others are likelier.
+let crunch = found([("Lat Pulldowns", 0.7), ("Lat Rows", 0.06), ("Chest Press", 0.05)], at: 0)
+precondition(crunch.alternatives() == ["Cable Crunches", "Lat Rows"] && crunch.alternatives(known: ["Lat Rows": 1, "Chest Press": 1]) == ["Cable Crunches", "Lat Rows"])
+precondition(found([("Lat Pulldowns", 0.5), ("Lat Rows", 0.2), ("Chest Press", 0.15)], at: 0).alternatives(known: ["Lat Rows": 1, "Chest Press": 1]) == ["Lat Rows", "Chest Press"])
+precondition(found([("Bicep Curl", 0.4), ("Lat Rows", 0.3), ("Dips", 0.2)], at: 0).alternatives() == ["Lat Rows", "Dips"])
+precondition(Exercises.alike.allSatisfy { Exercises.all.contains($0.key) && Exercises.all.contains($0.value) })
+// Sets saved before the grip was kept can still be read.
+let gripped = DetectedSet(start: 0, end: 1, repTimes: [], guesses: [], evidence: [], features: [], samples: [], grip: Grip(turn: 90, raised: true))
+var fields = try JSONSerialization.jsonObject(with: JSONEncoder().encode(gripped)) as! [String: Any]
+let kept = try JSONDecoder().decode(DetectedSet.self, from: JSONSerialization.data(withJSONObject: fields))
+precondition(kept.grip == gripped.grip && fields.removeValue(forKey: "grip") != nil)
+let older = try JSONDecoder().decode(DetectedSet.self, from: JSONSerialization.data(withJSONObject: fields))
+precondition(older.grip == nil)
 var today = SetLog()
 let sure = found([("Squats", 0.95), ("Lunges", 0.05)], at: 0)
 precondition(sure.sure && !sure.needsCheck && sure.title == "Squats" && sure.reps == 8)
@@ -296,6 +364,14 @@ precondition(pair[twins[1].id]!.exercise == "Lat Pulldowns" && pair[twins[1].id]
 precondition(pair.unchecked == 1 && pair[far.id]!.needsCheck)
 let saved = try JSONDecoder().decode(LoggedSet.self, from: JSONEncoder().encode(pair.sets[0]))
 precondition(saved.exercise == "Lat Pulldowns" && saved.confirmed)
+// A crunch without weight that turns out to be a cable crunch has no weight yet.
+var cable = SetLog([found([("Ab Crunches", 0.95)], at: 0)])
+cable.rename(cable.sets[0].id, to: "Ab Crunches", earlier: nil)
+var bare = SetLog()
+bare.add(cable.sets[0], earlier: nil)
+precondition(bare.sets[0].load == Load())
+bare.rename(bare.sets[0].id, to: "Cable Crunches", earlier: nil)
+precondition(bare.sets[0].load == nil && bare.loads.isEmpty)
 // A good score is not enough when the name is new to this person and another is possible.
 func doubted(_ m: PersonalMemory, _ x: [Float], _ p: [Double], after previous: String? = nil) -> Bool {
     let names = ["Push Ups", "Dips"], score = p.map { log($0) }
