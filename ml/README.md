@@ -59,7 +59,8 @@ files stop on the last rep, so three seconds of a still arm were added to those.
   within one at 92 to 93%. About one correction in three makes a count worse.
 - The other arm: after 23 one-arm rows and kickbacks the watch noticed it 19 times, with no
   false alarm in 177 other sets. Curls are left out, because they caused all false alarms in
-  an earlier version. No dataset has one-arm cable work, so that is untested.
+  an earlier version. In a later gym session it noticed none of five one-arm cable raises
+  and hammer curls, because the resting arm didn't move.
 - Heavy sets: with 534 real sets cut to the first or last few reps, the watch logged 89% of
   triples, 60% of doubles and 4% of singles. These are simulated.
 - A set appears on screen a median 9 seconds after it starts.

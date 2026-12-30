@@ -67,7 +67,7 @@ The strong taps differ, so you don't need to look:
 | Taps | Meaning |
 | --- | --- |
 | One | Set logged |
-| Two | Set logged with a best guess. Tap the right name, on screen or in the notification |
+| Two | Set logged with a best guess. If the green name that fades in and out is right, tap it. Otherwise tap another one |
 | Three | Rest is over |
 | Four | Tracking stopped. Look at the watch |
 
@@ -81,7 +81,8 @@ watch how you perform that exercise. Names you leave alone never do.
   shown as "10 a side" and count twice in the totals. Your choice is remembered for the next
   sets of that exercise. After rows, kickbacks and similar lifts the watch often notices the
   other arm by itself: it shows **Other arm…**, turns Each side on and starts your rest when
-  that arm is done. Cable work with one arm is untested, so check the first set.
+  that arm is done. It can't notice an arm that rests completely still, as in one-arm cable
+  raises or curls, so tap **Each side** once for those.
 - **Reps left?** notes how many more you could have done. The watch can't measure that. It
   does tell you when your last reps were clearly slower, which often means you were close.
 - **Other wrist?** If you lend the watch to someone who wears it on the other arm, swipe right
