@@ -44,12 +44,19 @@ struct PersonalMemory: Codable, Equatable {
         return d.isEmpty ? nil : d.reduce(0, +) / Double(d.count)
     }
 
-    /// Combines the network's evidence with this person's history and the
+    /// What this set alone says: log probabilities from the network and the grip.
+    private func evidence(_ score: [Double], _ names: [String], _ grip: Grip?) -> [String: Double] {
+        var all = Dictionary(uniqueKeysWithValues: zip(names, score))
+        grip?.weigh(&all)
+        let top = all.values.max()!, total = top + log(all.values.reduce(0) { $0 + exp($1 - top) })
+        return all.mapValues { $0 - total }
+    }
+
+    /// Combines that evidence with this person's history and the
     /// exercise they just did, since most people repeat an exercise for several sets.
-    func rank(score: [Double], features: [Float], names: [String], previous: String?) -> [Guess] {
+    func rank(score: [Double], features: [Float], names: [String], previous: String?, grip: Grip? = nil) -> [Guess] {
         guard let top = score.max(), top.isFinite else { return [] }
-        let total = top + log(score.reduce(0) { $0 + exp($1 - top) })
-        var log = Dictionary(uniqueKeysWithValues: zip(names, score.map { $0 - total }))
+        var log = evidence(score, names, grip)
         for (name, sets) in examples {
             guard let d = distance(features, sets), d < Double(Self.radius) else { continue }
             // A name the network never saw starts from a small prior.
@@ -64,15 +71,14 @@ struct PersonalMemory: Codable, Equatable {
 
     /// Whether to ask although the first guess scores well. The answer is learned, so only
     /// exercises that really look alike keep being asked about.
-    func doubts(_ guesses: [Guess], score: [Double], features: [Float], names: [String], previous: String?) -> Bool {
+    func doubts(_ guesses: [Guess], score: [Double], features: [Float], names: [String], previous: String?, grip: Grip? = nil) -> Bool {
         guard guesses.count > 1, let name = guesses.first?.name else { return false }
         // Never confirmed by this person, and something else is possible.
         guard let sets = examples[name], let d = distance(features, sets) else { return guesses[1].probability >= Self.hint }
-        // A poor match, and the network alone sees a name this person never confirmed.
-        if d > Self.weak, let top = score.max() {
-            let total = score.reduce(0) { $0 + exp($1 - top) }
-            let other = zip(names, score).filter { $0.0 != "Other" && $0.0 != name }.max { $0.1 < $1.1 }
-            if let other, examples[other.0] == nil, exp(other.1 - top) / total >= Self.hint { return true }
+        // A poor match, and the set alone suggests a name this person never confirmed.
+        if d > Self.weak, !score.isEmpty {
+            let other = evidence(score, names, grip).filter { $0.key != "Other" && $0.key != name }.max { $0.value < $1.value }
+            if let other, examples[other.key] == nil, exp(other.value) >= Self.hint { return true }
         }
         // Two exercises this person does that look alike, such as an incline and a shoulder press.
         guard name != previous, d < Double(Self.radius) else { return false }

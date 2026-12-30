@@ -13,6 +13,7 @@ For a plain-language version with drawings, see [how the watch recognizes your w
 | Network: is a set under way, which exercise, did a rep just end | `model.py` | `MotionNet.swift` |
 | Open and close sets, count reps by rhythm | `decode.py` | `SetTracker.swift` |
 | Notice the other arm working after a set | `otherarm.py` | `OtherArm.swift` |
+| How the forearm is turned, to tell curls and pushdowns apart | `grip.py` | `Grip` |
 | Combine with this person's confirmed sets | | `PersonalMemory.swift` |
 
 Input is total acceleration and rotation at 25 Hz. Output comes every 0.16 s and
@@ -37,6 +38,11 @@ confirmed sets per exercise. Below 80% the watch logs its best guess and asks. I
 above that if another name has at least 5% and the person never confirmed the first one, or
 never confirmed the other and the set matches their own poorly. When the exercise changes, it
 also asks if two exercises they confirmed look alike.
+
+The public labels call every curl "Bicep Curl", so gravity picks between Bicep, Hammer and Reverse Curl
+by which way the palm faces while the hand is above the elbow. It also counts against names whose grip
+doesn't fit, by at most 20 to 1. Cable crunches look like a pulldown to a wrist, and a flat bench press
+like a machine press, so those are only offered as a second guess and learned from an answer.
 
 ## Accuracy
 

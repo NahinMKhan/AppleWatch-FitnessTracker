@@ -26,6 +26,70 @@ struct WristFrame {
         let w = rotation * SIMD3(Float(v[3]), Float(v[4]), Float(v[5]))
         return [a.x, a.y, a.z, w.x, w.y, w.z]
     }
+
+    /// Which way is down.
+    func gravity(_ s: Sample) -> SIMD3<Float> {
+        acceleration * SIMD3(Float(s.values[6]), Float(s.values[7]), Float(s.values[8]))
+    }
+}
+
+/// How the forearm was turned while the hand was above the elbow. The network learned from
+/// labels that call every curl "Bicep Curl" and saw few pushdowns, so gravity helps it here.
+/// Port of ml/src/seamless/grip.py.
+struct Grip: Codable, Equatable {
+    static let most = 3.0           // log odds a wrong grip takes off at most, about 20 to 1
+    static let slope = 7.0          // degrees per unit of log odds
+    static let least = 10           // frames, 1.6 s
+    static let thumbUp = 57.0, palmDown = 120.0     // where one curl becomes another
+    static let blur = 5.0           // degrees
+    static let clear = 2.5          // log odds between curls. A new name stays below 95%, so it is asked about once
+    /// The usual turn of the forearm, and how far from it is still normal.
+    static let usual: [(name: String, turn: Double, spread: Double)] = [
+        ("Bicep Curl", 95, 130), ("Tricep Pushdowns", 155, 75), ("Lateral Raise", 155, 75),
+        ("Skull Crushers", -90, 60), ("Overhead Tricep Extensions", -90, 60)
+    ]
+
+    let turn: Double                // degrees: 0 palm up, 90 thumb up, 180 palm down, 270 or -90 thumb down
+    let raised: Bool                // the hand was up before the first repetition
+
+    init(turn: Double, raised: Bool) { (self.turn, self.raised) = (turn, raised) }
+
+    /// Nil when the hand was hardly above the elbow. `gravity` has one direction per network frame.
+    init?(_ gravity: [SIMD3<Float>], reps: [Int]) {
+        guard reps.count > 1, reps[0] >= 0, reps.last! < gravity.count else { return nil }
+        var sum = SIMD2<Double>(), n = 0
+        for g in gravity[reps[0]...reps.last!] where g.x > -0.8 && g.x < 0 {
+            let side = SIMD2(Double(g.y), Double(g.z))
+            sum += side / (side * side).sum().squareRoot()
+            n += 1
+        }
+        guard n >= Self.least, (sum * sum).sum().squareRoot() > 0.5 * Double(n) else { return nil }
+        turn = atan2(sum.x, sum.y) * 180 / .pi
+        let start = max(0, 2 * reps[0] - reps[1])
+        let before = gravity[max(0, start - 19)..<start].map(\.x).sorted()      // 3 s
+        raised = before.isEmpty ? false : before[before.count / 2] < 0
+    }
+
+    private static func against(_ degrees: Double) -> Double { min(most, max(0, degrees) / slope) }
+
+    /// Adds what the grip says to the log probability of each name.
+    func weigh(_ log: inout [String: Double]) {
+        for (name, center, spread) in Self.usual {
+            log[name]? -= Self.against(abs(remainder(turn - center, 360)) - spread)
+        }
+        guard var curl = log["Bicep Curl"] else { return }
+        let turn = turn < -90 ? turn + 360 : turn
+        // Curls start with the arm hanging, except with the palm up on a preacher bench. Pushdowns don't.
+        if raised { curl -= Self.against(turn - 80) }
+        func share(_ from: Double) -> (below: Double, above: Double) {
+            let x = min(Self.clear, (turn - from) / Self.blur)
+            return (-Foundation.log(1 + exp(x)), -Foundation.log(1 + exp(-x)))
+        }
+        let thumb = share(Self.thumbUp), palm = share(Self.palmDown)
+        log["Bicep Curl"] = curl + thumb.below
+        log["Hammer Curl"] = curl + thumb.above + palm.below
+        log["Reverse Curl"] = curl + thumb.above + palm.above
+    }
 }
 
 /// The network counts samples, not seconds, so it must see 50 Hz whatever Core
@@ -99,6 +163,7 @@ struct DetectedSet: Codable {
     let samples: [Sample]
     var doubt: Bool?                // ask, although the first guess scores well
     var lean: Int?                  // -1 or 1 when there may be one repetition fewer or more
+    var grip: Grip?
 }
 
 /// Everything the watch does with motion, free of UI and Core Motion so the
@@ -129,6 +194,7 @@ final class WorkoutEngine {
     private var last: (name: String, shape: OtherArm.Shape)?      // the last set, if it may have been done with one arm
     private var samples: [Sample] = []
     private var outputTimes: [Double] = []
+    private var gravity: [SIMD3<Float>] = []        // of the same frames
     private var firstOutput = 0
     var memory: PersonalMemory
     var previous: String?           // last exercise, the most likely next one
@@ -161,7 +227,7 @@ final class WorkoutEngine {
         var result: DetectedSet?
         for (i, x) in input.enumerated() {
             let ago = Double(input.count - 1 - i) * Steady.step
-            if let set = step(x, at: sample.uptime - ago) { result = set }
+            if let set = step(x, frame.gravity(sample), at: sample.uptime - ago) { result = set }
         }
         return result
     }
@@ -183,11 +249,12 @@ final class WorkoutEngine {
         last = nil
     }
 
-    private func step(_ x: [Float], at time: Double) -> DetectedSet? {
+    private func step(_ x: [Float], _ down: SIMD3<Float>, at time: Double) -> DetectedSet? {
         wrist.add(x, level: tracker.level)
         guard let output = net.add(x) else { return nil }
         most = (max(most.active, output.active), max(most.peak, output.rep))
         outputTimes.append(time)
+        gravity.append(down)
         if other.add(output) == .stopped { otherArmEnd = self.time(other.end) }
         let result = tracker.add(output).flatMap(finish)
         live = Live(sensing: tracker.open != nil, otherWrist: wrist.otherWrist, otherArm: other.working, otherArmEnd: otherArmEnd)
@@ -231,8 +298,10 @@ final class WorkoutEngine {
     }
 
     private func rank(_ set: SetTracker.Open) -> [Guess] {
-        memory.rank(score: evidence(set), features: normalized(set), names: net.names, previous: previous)
+        memory.rank(score: evidence(set), features: normalized(set), names: net.names, previous: previous, grip: grip(set))
     }
+
+    private func grip(_ set: SetTracker.Open) -> Grip? { Grip(gravity, reps: set.reps.map { $0 - firstOutput }) }
 
     private func evidence(_ set: SetTracker.Open) -> [Double] {
         set.score.map { $0 / max(1e-6, set.weight) * Self.certainty }
@@ -245,6 +314,7 @@ final class WorkoutEngine {
     /// Nil when the set was only the other arm repeating the one before.
     private func finish(_ set: SetTracker.Open) -> DetectedSet? {
         let start = time(set.start), end = time(tracker.end), guesses = rank(set), evidence = evidence(set), features = normalized(set)
+        let grip = grip(set)
         let name = guesses.first?.name ?? "", probability = guesses.first?.probability ?? 0
         if let last, other.repeats(last.shape, set.reps), name == last.name || probability < Self.nameThreshold
             && guesses.contains(where: { $0.name == last.name && $0.probability >= 0.2 }) {
@@ -257,8 +327,8 @@ final class WorkoutEngine {
         if last == nil { other.clear() } else if other.begin(set.reps) == .stopped { otherArmEnd = time(other.end) }
         return DetectedSet(start: start, end: end, repTimes: set.reps.map(time), guesses: guesses, evidence: evidence, features: features,
                            samples: samples.filter { $0.uptime >= start && $0.uptime <= end },
-                           doubt: memory.doubts(guesses, score: evidence, features: features, names: net.names, previous: previous),
-                           lean: set.lean)
+                           doubt: memory.doubts(guesses, score: evidence, features: features, names: net.names, previous: previous, grip: grip),
+                           lean: set.lean, grip: grip)
     }
 
     /// Rest is not stored. Keep the open set, or just enough to back-date one.
@@ -269,6 +339,7 @@ final class WorkoutEngine {
         samples.removeAll { $0.uptime < cut }
         let drop = keep - firstOutput
         outputTimes.removeFirst(drop)
+        gravity.removeFirst(drop)
         firstOutput += drop
     }
 }

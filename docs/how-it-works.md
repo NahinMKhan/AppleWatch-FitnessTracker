@@ -102,4 +102,5 @@ network itself changes only when it is retrained.
 | Finding sets and counting reps | [`decode.py`](../ml/src/seamless/decode.py) | [`SetTracker.swift`](../watch-app/FitnessTracker/Watch/SetTracker.swift) |
 | Noticing the other arm | [`otherarm.py`](../ml/src/seamless/otherarm.py) | [`OtherArm.swift`](../watch-app/FitnessTracker/Watch/OtherArm.swift) |
 | Wrist adjustment, combining it all | [`frames.py`](../ml/src/seamless/frames.py) | [`WorkoutEngine.swift`](../watch-app/FitnessTracker/Watch/WorkoutEngine.swift) |
+| Telling curls apart by the turn of the forearm | [`grip.py`](../ml/src/seamless/grip.py) | [`WorkoutEngine.swift`](../watch-app/FitnessTracker/Watch/WorkoutEngine.swift) |
 | Learning from your corrections | | [`PersonalMemory.swift`](../watch-app/FitnessTracker/Watch/PersonalMemory.swift) |

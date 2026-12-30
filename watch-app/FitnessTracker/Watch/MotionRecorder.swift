@@ -60,6 +60,7 @@ final class MotionRecorder: NSObject, ObservableObject {
         library = defaults.data(forKey: profileKey).flatMap {
             try? JSONDecoder().decode(ExerciseLibrary.self, from: $0)
         } ?? ExerciseLibrary()
+        library.names.removeAll(where: Exercises.all.contains)      // someone added it before the app had it
         memory = defaults.data(forKey: memoryKey).flatMap {
             try? JSONDecoder().decode(PersonalMemory.self, from: $0)
         } ?? PersonalMemory()

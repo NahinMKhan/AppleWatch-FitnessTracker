@@ -28,8 +28,12 @@ struct LoggedSet: Identifiable, Codable {
     /// The name before a change, then other likely names, best first. Ones this person has done come up sooner.
     func alternatives(known: [String: Int] = [:]) -> [String] {
         let old = [before].compactMap { $0 }.filter { $0 != exercise && $0 != "Exercise" }
-        let others = detected.guesses.filter { $0.name != "Other" && $0.name != exercise && !old.contains($0.name) }
-        let ranked = others.map { ($0.name, $0.probability * (known[$0.name] == nil ? 1 : 3)) }
+        var likely = Dictionary(uniqueKeysWithValues: detected.guesses.map { ($0.name, $0.probability) })
+        for guess in detected.guesses {
+            if let name = Exercises.alike[guess.name], likely[name] == nil { likely[name] = 0.1 * guess.probability }
+        }
+        let ranked = likely.filter { $0.key != "Other" && $0.key != exercise && !old.contains($0.key) }
+            .map { ($0.key, $0.value * (known[$0.key] == nil ? 1 : 3)) }
         return Array((old + ranked.sorted { ($0.1, $1.0) > ($1.1, $0.0) }.map(\.0)).prefix(2))
     }
 
@@ -208,8 +212,8 @@ struct SetLog {
         for i in sets.indices where !sets[i].confirmed && sets[i].detected.evidence.count == names.count {
             let d = sets[i].detected, first = LoggedSet.name(from: d.guesses, doubt: d.doubt ?? false)
             guard !first.sure else { continue }         // it never needed an answer
-            let guesses = memory.rank(score: d.evidence, features: d.features, names: names, previous: nil)
-            let doubt = memory.doubts(guesses, score: d.evidence, features: d.features, names: names, previous: nil)
+            let guesses = memory.rank(score: d.evidence, features: d.features, names: names, previous: nil, grip: d.grip)
+            let doubt = memory.doubts(guesses, score: d.evidence, features: d.features, names: names, previous: nil, grip: d.grip)
             let (name, sure) = LoggedSet.name(from: guesses, doubt: doubt)
             let new = sure ? name : first.0
             guard new != sets[i].exercise || sure != sets[i].sure else { continue }
