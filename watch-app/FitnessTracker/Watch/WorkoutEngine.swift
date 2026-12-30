@@ -6,8 +6,14 @@ import Foundation
 struct WristFrame {
     private let acceleration: SIMD3<Float>
     private let rotation: SIMD3<Float>
+    private let rightWrist, turned: Bool
+
+    /// The same watch on the other arm, with its settings unchanged.
+    var otherWrist: WristFrame { WristFrame(rightWrist: !rightWrist, turned: turned) }
 
     init(rightWrist: Bool = false, turned: Bool = false) {
+        self.rightWrist = rightWrist
+        self.turned = turned
         // Moving the crown to the left turns the case half a circle.
         let turn: SIMD3<Float> = turned ? [-1, -1, 1] : [1, 1, 1]
         acceleration = turn * (rightWrist ? [-1, 1, 1] : [1, 1, 1])
@@ -19,6 +25,62 @@ struct WristFrame {
         let a = acceleration * SIMD3(Float(v[0] + v[6]), Float(v[1] + v[7]), Float(v[2] + v[8]))
         let w = rotation * SIMD3(Float(v[3]), Float(v[4]), Float(v[5]))
         return [a.x, a.y, a.z, w.x, w.y, w.z]
+    }
+}
+
+/// The network counts samples, not seconds, so it must see 50 Hz whatever Core
+/// Motion delivers. Samples that arrive on time pass through unchanged.
+struct Steady {
+    static let step = 0.0201            // what the watch delivers for a 0.02 s request
+    static let bridge = 5.0             // longest gap worth filling, so that a restarted sensor doesn't cost a set
+    static let twice = 0.5              // how far back a sample still counts as delivered before
+    private var last: (time: Double, x: [Float])?
+    private var next = 0.0
+
+    /// Returns the 50 Hz samples up to `time`, or nil after a gap too long to bridge.
+    mutating func add(_ time: Double, _ x: [Float]) -> [[Float]]? {
+        guard let old = last else {
+            last = (time, x)
+            next = time + Self.step
+            return [x]
+        }
+        let gap = time - old.time
+        if gap <= 0 && gap > -Self.twice { return [] }
+        guard (0..<Self.bridge).contains(gap) else {
+            last = nil
+            return nil
+        }
+        defer { last = (time, x) }
+        if abs(time - next) < 0.0015 { next = time + Self.step; return [x] }
+        var out = [[Float]]()
+        while next <= time {
+            let f = Float((next - old.time) / gap)
+            out.append(x.indices.map { old.x[$0] + (x[$0] - old.x[$0]) * f })
+            next += Self.step
+        }
+        return out
+    }
+}
+
+/// A resting arm hangs far more often than it points up. When calm moments keep saying
+/// the opposite, the watch is on the other arm than its settings say.
+struct WristCheck {
+    static let need = 20                // more calm seconds upside down than hanging
+    private var lead = 0, n = 0, sum = SIMD3<Float>(), squares = SIMD3<Float>()
+    var otherWrist: Bool { lead <= -Self.need }
+
+    /// Takes the network's 50 Hz input. `level` is how much this looks like a set.
+    mutating func add(_ x: [Float], level: Float) {
+        let a = SIMD3(x[0], x[1], x[2])
+        n += 1
+        sum += a
+        squares += a * a
+        guard n == 50 else { return }
+        let mean = sum / 50, spread = squares / 50 - mean * mean
+        if spread.max() < 0.04 && level < 0.2 && abs(mean.x) > 0.8 {
+            lead = min(Self.need / 2, max(-2 * Self.need, lead + (mean.x > 0 ? 1 : -1)))
+        }
+        (n, sum, squares) = (0, .zero, .zero)
     }
 }
 
@@ -44,6 +106,8 @@ final class WorkoutEngine {
         var exercise: String?       // nil until the evidence is good enough
         var reps = 0
         var start: Double?
+        var sensing = false         // movement looks like a set, but not enough repetitions yet
+        var otherWrist = false      // the watch seems to be on the other arm
     }
 
     /// Below this the name is shown as a guess. On a lifter the model never saw, names above
@@ -52,14 +116,17 @@ final class WorkoutEngine {
     /// Frames of one set are not independent, so evidence is averaged first.
     static let certainty = 1.0
     private let net: MotionNet
-    private let frame: WristFrame
+    private var frame: WristFrame
+    private var wrist = WristCheck()
     private var tracker: SetTracker
+    private var steady = Steady()
     private var samples: [Sample] = []
     private var outputTimes: [Double] = []
     private var firstOutput = 0
     var memory: PersonalMemory
     var previous: String?           // last exercise, the most likely next one
     private(set) var live = Live()
+    private var most: (active: Float, peak: Float) = (0, 0)
     var storedSamples: Int { samples.count }
 
     init(net: MotionNet, frame: WristFrame, memory: PersonalMemory = PersonalMemory(), tuning: SetTracker.Tuning = .init()) {
@@ -74,16 +141,47 @@ final class WorkoutEngine {
 
     /// Returns a set once the wrist has been quiet long enough to be resting.
     func add(_ sample: Sample) -> DetectedSet? {
+        // One value that is not a number would silence the tracker for the rest of the workout.
+        guard sample.uptime.isFinite, sample.values.allSatisfy(\.isFinite) else { return nil }
+        guard let input = steady.add(sample.uptime, frame.input(sample)) else {
+            // After a long gap, the network's memory of what came before no longer fits.
+            let set = finish()
+            net.reset()
+            samples.append(sample)
+            return set
+        }
         samples.append(sample)
-        guard let output = net.add(frame.input(sample)) else { return nil }
-        outputTimes.append(sample.uptime)
+        var result: DetectedSet?
+        for (i, x) in input.enumerated() {
+            let ago = Double(input.count - 1 - i) * Steady.step
+            if let set = step(x, at: sample.uptime - ago) { result = set }
+        }
+        return result
+    }
+
+    /// Highest set probability and repetition peak since the last call, for the diary.
+    func takeMost() -> (active: Float, peak: Float) { defer { most = (0, 0) }; return most }
+
+    /// Someone else is wearing the watch, or it moved to the other arm.
+    func switchWrist() {
+        frame = frame.otherWrist
+        wrist = WristCheck()
+        live.otherWrist = false
+        net.reset()
+    }
+
+    private func step(_ x: [Float], at time: Double) -> DetectedSet? {
+        wrist.add(x, level: tracker.level)
+        guard let output = net.add(x) else { return nil }
+        most = (max(most.active, output.active), max(most.peak, output.rep))
+        outputTimes.append(time)
         let closed = tracker.add(output)
+        live = Live(sensing: tracker.open != nil, otherWrist: wrist.otherWrist)
         if let open = tracker.open, open.confirmed {
             let best = rank(open).first
-            live = Live(exercise: best.flatMap { $0.probability >= Self.nameThreshold ? $0.name : nil },
-                        reps: open.reps.count, start: time(open.start))
-        } else {
-            live = Live()
+            live.exercise = best.flatMap { $0.probability >= Self.nameThreshold ? $0.name : nil }
+            live.reps = open.reps.count
+            live.start = self.time(open.start)
         }
         let result = closed.map(finish)
         trim()
@@ -92,7 +190,7 @@ final class WorkoutEngine {
 
     func finish() -> DetectedSet? {
         live = Live()
-        return tracker.close().map(finish)
+        return tracker.interrupt().map(finish)
     }
 
     /// Summary of one labelled set, for teaching from Data Collection.
@@ -135,7 +233,7 @@ final class WorkoutEngine {
 
     /// Rest is not stored. Keep the open set, or just enough to back-date one.
     private func trim() {
-        let keep = tracker.open?.start ?? (tracker.time - 40)
+        let keep = tracker.oldest
         guard keep - firstOutput > 100 else { return }
         let cut = time(keep) - 3
         samples.removeAll { $0.uptime < cut }

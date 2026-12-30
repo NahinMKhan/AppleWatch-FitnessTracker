@@ -5,7 +5,7 @@ import HealthKit
 /// workout for Apple Health so it counts toward the Fitness rings.
 @MainActor
 final class HealthSession: NSObject, ObservableObject {
-    enum Event { case running, ended, failed(String) }
+    enum Event { case running, ended, noted(String), failed(String) }
 
     @Published private(set) var heartRate: Double?
     @Published private(set) var calories: Double?
@@ -48,6 +48,17 @@ final class HealthSession: NSObject, ObservableObject {
 
     var startDate: Date? { session.startDate }
     var isRunning: Bool { session.state == .running }
+    var state: String {
+        switch session.state {
+        case .notStarted: "not started"
+        case .prepared: "prepared"
+        case .running: "running"
+        case .paused: "paused"
+        case .stopped: "stopped"
+        case .ended: "ended"
+        @unknown default: "unknown"
+        }
+    }
 
     private func attach() {
         session.delegate = self
@@ -87,10 +98,17 @@ extension HealthSession: HKWorkoutSessionDelegate {
             self.paused = toState == .paused
             switch toState {
             case .running: self.onEvent?(.running)
+            case .paused: self.onEvent?(.noted("session paused"))
             case .ended, .stopped: self.onEvent?(.ended)
             default: break
             }
         }
+    }
+
+    /// Both watch buttons ask for a pause. Taking the watch off can press them, so this is only noted.
+    nonisolated func workoutSession(_ workoutSession: HKWorkoutSession, didGenerate event: HKWorkoutEvent) {
+        guard event.type == .pauseOrResumeRequest else { return }
+        Task { @MainActor in self.onEvent?(.noted("both buttons pressed")) }
     }
 
     nonisolated func workoutSession(_ workoutSession: HKWorkoutSession, didFailWithError error: Error) {

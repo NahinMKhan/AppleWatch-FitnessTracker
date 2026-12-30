@@ -24,7 +24,9 @@ struct LiveWorkoutView: View {
                 }
                 .tag(0)
                 Group {
-                    if workout.live.start != nil {
+                    if let since = workout.blindSince {
+                        BlindView(since: since)
+                    } else if workout.live.start != nil {
                         LiftingView(workout: workout)
                     } else if let set = workout.log.sets.last {
                         RestView(workout: workout, set: set, exercises: exercises)
@@ -45,10 +47,44 @@ struct LiveWorkoutView: View {
         VStack(spacing: 6) {
             Image(systemName: "figure.strengthtraining.traditional").font(.largeTitle).foregroundStyle(.green)
             Text("Start lifting").font(.system(.title3, design: .rounded, weight: .bold))
-            Text("Sets and reps are tracked for you. Swipe right for controls.")
-                .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            Text(workout.live.sensing ? "Looks like a set…" : workout.live.otherWrist ? "Worn on the other arm?"
+                 : "Sets and reps are tracked for you. Swipe right for controls.")
+                .font(.caption).foregroundStyle(workout.live.sensing ? .green : .secondary).multilineTextAlignment(.center)
+            WristHint(workout: workout)
         }
         .padding(.horizontal, 8)
+    }
+}
+
+/// Nobody should lift for ten minutes in front of a watch that sees nothing.
+private struct BlindView: View {
+    let since: Date
+
+    var body: some View {
+        VStack(spacing: 6) {
+            Image(systemName: "exclamationmark.triangle.fill").font(.title2).foregroundStyle(.orange)
+            Text("Not tracking").font(.system(.title3, design: .rounded, weight: .bold))
+            Text(since, style: .timer).font(.headline).monospacedDigit()
+            Text("Restarting the sensors. If this stays, restart the watch.")
+                .font(.caption2).foregroundStyle(.secondary).multilineTextAlignment(.center)
+        }
+        .padding(.horizontal, 8)
+    }
+}
+
+/// A resting arm that keeps pointing up means the watch changed arms.
+private struct WristHint: View {
+    @ObservedObject var workout: LiveWorkout
+
+    var body: some View {
+        if workout.live.otherWrist {
+            Button { workout.switchWrist() } label: {
+                Label("Other wrist?", systemImage: "arrow.left.arrow.right")
+                    .foregroundStyle(.orange).recorderControl()
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Tells the app that the watch changed wrists")
+        }
     }
 }
 
@@ -112,6 +148,12 @@ private struct ControlsView: View {
                 .buttonStyle(.plain)
                 Text("For leg press and other lifts that keep your wrist still.")
                     .font(.caption2).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                Button { workout.switchWrist() } label: {
+                    Label(workout.rightWrist ? "Right wrist" : "Left wrist", systemImage: "arrow.left.arrow.right").recorderControl()
+                }
+                .buttonStyle(.plain)
+                Text("Tap if someone wears the watch on the other wrist.")
+                    .font(.caption2).foregroundStyle(.secondary).multilineTextAlignment(.center)
             }
             .padding(.horizontal, 8)
         }
@@ -157,11 +199,18 @@ private struct RestView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 6) {
+                WristHint(workout: workout)
                 HStack {
-                    Label(set.needsCheck ? "Which one?" : "Set \(workout.log.number(of: set)) logged",
-                          systemImage: set.needsCheck ? "questionmark.circle.fill" : "checkmark.circle.fill")
-                        .foregroundStyle(set.needsCheck ? .orange : .green)
-                        .lineLimit(1).minimumScaleFactor(0.7)
+                    Group {
+                        if workout.live.sensing {
+                            Label("New set…", systemImage: "waveform").foregroundStyle(.green)
+                        } else if set.needsCheck {
+                            Label("Which one?", systemImage: "questionmark.circle.fill").foregroundStyle(.orange)
+                        } else {
+                            Label("Set \(workout.log.number(of: set)) logged", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                        }
+                    }
+                    .lineLimit(1).minimumScaleFactor(0.7)
                     Spacer(minLength: 4)
                     if let rest = workout.restStart {
                         Text(rest, style: .timer)
@@ -171,6 +220,7 @@ private struct RestView: View {
                 }
                 .padding(.horizontal, 6)
                 if let rest = workout.restStart, workout.restTarget > 0 { RestBar(start: rest, target: workout.restTarget) }
+                if let slowdown = set.slowdown { Text("Last reps \(slowdown)% slower").foregroundStyle(.secondary) }
                 SetFields(workout: workout, set: set, exercises: exercises)
                 Button("Not a set") { workout.remove(set.id) }
                     .font(.caption).foregroundStyle(.secondary).buttonStyle(.plain).padding(.top, 8)
@@ -201,7 +251,7 @@ private struct RestBar: View {
 
 /// Name, repetitions and weight of one set.
 private struct SetFields: View {
-    private enum Edit: String, Identifiable { case name, reps, weight; var id: String { rawValue } }
+    private enum Edit: String, Identifiable { case name, reps, weight, left; var id: String { rawValue } }
 
     @ObservedObject var workout: LiveWorkout
     let set: LoggedSet
@@ -222,7 +272,7 @@ private struct SetFields: View {
                 }
             }
             if set.needsCheck {
-                ForEach(set.alternatives, id: \.self) { name in
+                ForEach(workout.suggestions(for: set), id: \.self) { name in
                     Button { workout.rename(set.id, to: name) } label: { Text(name).recorderControl() }
                 }
             }
@@ -234,6 +284,16 @@ private struct SetFields: View {
                 step("plus", by: 1)
             }
             Button { edit = .weight } label: { Text(set.load?.display ?? "Add weight").recorderControl() }
+            HStack(spacing: 6) {
+                Button { workout.toggleEachSide(set) } label: {
+                    Text("Each side").recorderControl(selected: workout.isEachSide(set))
+                }
+                .accessibilityAddTraits(workout.isEachSide(set) ? .isSelected : [])
+                .accessibilityHint("One arm at a time, so the reps count twice")
+                .disabled(set.needsCheck)       // it is saved for the exercise, so settle the name first
+                Button { edit = .left } label: { Text(set.repsLeft.map { "\($0) left" } ?? "Reps left?").recorderControl() }
+                    .accessibilityHint("How many more you could have done")
+            }
         }
         .lineLimit(1)
         .minimumScaleFactor(0.65)
@@ -250,6 +310,11 @@ private struct SetFields: View {
                     if let reps = Int($0) { workout.setReps(reps, for: set.id) }
                     edit = nil
                 }
+            case .left:
+                CrownChoice(title: "Reps left", options: ["Not set", "0", "1", "2", "3", "4", "5+"], current: set.repsLeft ?? "Not set") {
+                    workout.setRepsLeft($0 == "Not set" ? nil : $0, for: set.id)
+                    edit = nil
+                }
             case .weight:
                 WeightView(initial: set.load ?? Load(weight: Exercises.firstWeight(set.exercise)), startAfter: false) {
                     workout.setLoad($0, for: set.id)
@@ -260,9 +325,9 @@ private struct SetFields: View {
         }
     }
 
-    /// Likely names first, then the ones already done today, then the rest.
+    /// Likely names first, then today's, then the ones done most often, then the rest.
     private var choices: [String] {
-        let likely = [set.exercise] + set.alternatives + workout.log.exercises.map(\.name)
+        let likely = [set.exercise] + workout.suggestions(for: set) + workout.log.exercises.map(\.name) + workout.familiar
         var seen = Set<String>()
         return (likely + exercises).filter { seen.insert($0).inserted }
     }
@@ -351,31 +416,48 @@ private struct SummaryView: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 8) {
+        let total = workout.log.total(eachSide: workout.eachSide)
+        return VStack(alignment: .leading, spacing: 6) {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible())], spacing: 6) {
                 if let start = workout.startedAt, let end = workout.endedAt {
-                    Text("\(max(1, Int(end.timeIntervalSince(start) / 60))) min")
+                    tile("\(max(1, Int(end.timeIntervalSince(start) / 60)))", "min")
                 }
-                Text(workout.log.sets.count == 1 ? "1 set" : "\(workout.log.sets.count) sets")
-                if let health = workout.health { Vitals(health: health, pulse: false) }
+                tile("\(workout.log.sets.count)", workout.log.sets.count == 1 ? "set" : "sets")
+                if total.reps > 0 { tile(total.reps.formatted(), "reps") }
+                if total.pounds > 0 { tile(Int(total.pounds).formatted(), "lb lifted") }
             }
-            .font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7)
+            if let health = workout.health {
+                Vitals(health: health, pulse: false).font(.caption).foregroundStyle(.secondary)
+            }
             if workout.log.unchecked > 0 {
                 Text("Tap a set marked ? to check its name.").font(.caption).foregroundStyle(.orange)
             }
         }
     }
 
+    private func tile(_ value: String, _ unit: String) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(value).font(.system(.title3, design: .rounded, weight: .semibold)).monospacedDigit()
+            Text(unit).font(.caption2).foregroundStyle(.secondary)
+        }
+        .lineLimit(1).minimumScaleFactor(0.6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+
     private func row(_ set: LoggedSet) -> some View {
-        HStack(spacing: 6) {
-            Text("\(workout.log.number(of: set))").foregroundStyle(.secondary)
-            Text(set.reps == 1 ? "1 rep" : "\(set.reps) reps")
-            Spacer(minLength: 4)
-            Text(set.load?.display ?? "Add weight").foregroundStyle(set.load == nil ? .secondary : .primary)
-            if set.needsCheck { Image(systemName: "questionmark.circle.fill").foregroundStyle(.orange) }
+        VStack(alignment: .leading, spacing: 1) {
+            HStack(spacing: 6) {
+                Text("\(workout.log.number(of: set))").foregroundStyle(.secondary)
+                Text((set.reps == 1 ? "1 rep" : "\(set.reps) reps") + (workout.isEachSide(set) ? " a side" : ""))
+                Spacer(minLength: 4)
+                Text(set.load?.display ?? "Add weight").foregroundStyle(set.load == nil ? .secondary : .primary)
+                if set.needsCheck { Image(systemName: "questionmark.circle.fill").foregroundStyle(.orange) }
+            }
+            if let effort = set.effort { Text(effort).font(.caption2).foregroundStyle(.secondary) }
         }
         .font(.footnote).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 10).padding(.vertical, 4)
         .frame(maxWidth: .infinity, minHeight: 32)
         .background(RecorderStyle.surface, in: RoundedRectangle(cornerRadius: 10))
         .contentShape(Rectangle())

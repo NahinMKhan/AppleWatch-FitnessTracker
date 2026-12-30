@@ -11,13 +11,35 @@ struct LoggedSet: Identifiable, Codable {
     var sure = true                 // false when the watch was guessing
     var confirmed = false           // the person checked or changed the name
     var byHand = false              // added from the menu, so there is no motion
+    var repsLeft: String?           // how many more the person thinks they had
 
     var needsCheck: Bool { !sure && !confirmed }
     var title: String { needsCheck ? exercise + "?" : exercise }
 
-    /// Other likely names, best first.
-    var alternatives: [String] {
-        Array(detected.guesses.map(\.name).filter { $0 != "Other" && $0 != exercise }.prefix(2))
+    /// Other likely names, best first. Ones this person has done before come up sooner.
+    func alternatives(known: [String: Int] = [:]) -> [String] {
+        let others = detected.guesses.filter { $0.name != "Other" && $0.name != exercise }
+        let ranked = others.map { ($0.name, $0.probability * (known[$0.name] == nil ? 1 : 3)) }
+        return ranked.sorted { ($0.1, $1.0) > ($1.1, $0.0) }.prefix(2).map(\.0)
+    }
+
+    /// How much longer the last two repetitions took than the early ones, when it is clear.
+    /// Tired muscles slow down, but so does a pause, so this is a fact and not a verdict.
+    var slowdown: Int? {
+        let t = detected.repTimes
+        guard reps == t.count, t.count >= 5 else { return nil }
+        let gaps = zip(t.dropFirst(), t).map { $0 - $1 }, n = gaps.count
+        let early = gaps.prefix(max(2, n / 2)).sorted(), usual = (early[(early.count - 1) / 2] + early[early.count / 2]) / 2
+        let last = gaps.suffix(2), slower = (last.reduce(0, +) / 2 / usual - 1) * 100
+        guard last.min()! > usual, gaps[n - 1] <= 1.6 * gaps[n - 2], slower >= 25 else { return nil }
+        return Int(slower.rounded())
+    }
+
+    /// What there is to say about effort, or nil.
+    var effort: String? {
+        let left = repsLeft.map { $0 == "0" ? "To failure" : "\($0) left" }
+        let parts = [left, slowdown.map { "slowed \($0)%" }].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 }
 
@@ -36,6 +58,10 @@ extension LoggedSet {
     /// "Other" is exercise the network has no name for, so offer the next best name as a guess.
     static func name(from guesses: [Guess]) -> (String, sure: Bool) {
         guard let first = guesses.first else { return ("Exercise", false) }
+        // The forearm does the same in both, so even a small doubt is worth a question.
+        if guesses.count > 1, Set(guesses.prefix(2).map(\.name)) == ["Push Ups", "Dips"], guesses[1].probability >= 0.05 {
+            return (first.name, false)
+        }
         if first.name != "Other" { return (first.name, first.probability >= WorkoutEngine.nameThreshold) }
         return (guesses.first { $0.name != "Other" }?.name ?? "Exercise", false)
     }
@@ -101,6 +127,20 @@ struct SetLog {
     mutating func setReps(_ reps: Int, for id: UUID) {
         guard let i = sets.firstIndex(where: { $0.id == id }) else { return }
         sets[i].reps = min(500, max(0, reps))
+    }
+
+    mutating func setRepsLeft(_ left: String?, for id: UUID) {
+        guard let i = sets.firstIndex(where: { $0.id == id }) else { return }
+        sets[i].repsLeft = left
+    }
+
+    /// Repetitions and pounds moved. A set done one side at a time counts twice.
+    func total(eachSide: Set<String>) -> (reps: Int, pounds: Double) {
+        sets.reduce(into: (0, 0)) { sum, set in
+            let reps = set.reps * (eachSide.contains(set.exercise) ? 2 : 1)
+            sum.0 += reps
+            sum.1 += Double(reps) * (set.load?.pounds.weight ?? 0)
+        }
     }
 
     mutating func remove(_ id: UUID) { sets.removeAll { $0.id == id } }

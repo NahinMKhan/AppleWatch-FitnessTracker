@@ -23,16 +23,28 @@ for results on people the model had never seen.
 1. **Read the motion.** Acceleration and rotation, in three directions each, make six
    signals. They are adjusted for which wrist you wear the watch on.
 2. **Spot the set.** When the "set happening" score stays high, a set opens. Reps from the
-   five seconds before that are recovered.
+   20 seconds before that are recovered.
 3. **Count the reps.** The app picks the spikes that form the steadiest rhythm. A weak rep
-   on the beat still counts, and a bump between reps doesn't.
+   on the beat still counts, and a bump between reps doesn't. It also compares the motion
+   before each spike with the motion before the last one. Lifting and lowering go in
+   opposite directions, so the two halves of a slow rep aren't counted as two.
 4. **Name the exercise.** Evidence is averaged over the whole set, so one odd rep matters
    less. The previous exercise gets a small boost, because people usually repeat it.
 5. **Close the set.** After about five quiet seconds the set is logged. If the name is less
    than 80% certain, the watch logs its best guess with a **?** and asks you.
 
-A set normally needs four reps. Two or three count only when every rep is clear and the
-name is likely, or when they repeat the previous exercise.
+A set normally needs four reps. Two or three count only when the name is likely and the
+reps are clear, steady or slow, or when they repeat the previous exercise.
+
+## When the watch can't see
+
+- **The sensors stop.** The app checks every second that new motion arrives, and restarts
+  the sensors if it doesn't. If that fails, the screen says **Not tracking** and the watch
+  taps you, instead of showing a rest timer.
+- **It's on the other wrist.** A resting arm hangs down. If it seems to point up for a
+  while, the app asks whether the watch changed wrists.
+- **A set is missed anyway.** The whole workout's motion is kept, so a missed set can be
+  studied later. You find it on the iPhone under **… → Recordings → Whole workouts**.
 
 ## Inside the network
 
@@ -69,7 +81,8 @@ network itself changes only when it is retrained.
 
 - **Lifts that keep the wrist still**, such as leg press. Add these by hand.
 - **Exercises that feel alike at the wrist**, such as similar cable movements.
-- **Very heavy sets.** Two or three reps are often missed, and singles nearly always.
+- **Very heavy sets.** Two or three reps are sometimes missed, and singles nearly always.
+- **The end of a set.** Putting the weight back can look like one more rep.
 - **Exercises it never trained on**, until you have named them a few times.
 
 ## Where the code is

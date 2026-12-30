@@ -12,6 +12,7 @@ final class MotionNet {
         let names: [Float]       // log-probabilities over `MotionNet.names`
         let rep: Float           // spike when a repetition completes
         let features: [Float]    // shared representation, used to learn a person's style
+        let motion: [Float]      // mean input of the frame
     }
 
     private struct Header: Decodable {
@@ -87,6 +88,7 @@ final class MotionNet {
     private let blocks: Int
     private var layers: [Layer]
     private var half: [Float]?
+    private var sum = [Float](repeating: 0, count: 6)
 
     static func bundled() -> MotionNet? {
         guard let url = Bundle.main.url(forResource: "MotionNet", withExtension: "bin"),
@@ -131,11 +133,13 @@ final class MotionNet {
     func reset() {
         for i in layers.indices { layers[i].reset() }
         half = nil
+        sum = Array(repeating: 0, count: 6)
     }
 
     /// One 50 Hz sample in the canonical wrist frame: total acceleration in g
     /// and rotation in rad/s. Produces an output every eighth sample.
     func add(_ sample: [Float]) -> Output? {
+        for i in 0..<6 { sum[i] += sample[i] }
         guard let first = half else { half = sample; return nil }
         half = nil
         var x = [Float](repeating: 0, count: 6)
@@ -155,8 +159,9 @@ final class MotionNet {
         let active = layers[n].push(x)![0], kind = layers[n + 1].push(x)!, rep = layers[n + 2].push(x)![0]
         let top = kind.max()!
         let total = log(kind.reduce(Float(0)) { $0 + exp($1 - top) }) + top
+        defer { sum = Array(repeating: 0, count: 6) }
         return Output(active: 1 / (1 + exp(-active)), names: kind.map { $0 - total }, rep: 1 / (1 + exp(-rep)),
-                      features: x)
+                      features: x, motion: sum.map { $0 / 8 })
     }
 
     private func rectify(_ x: inout [Float]) {

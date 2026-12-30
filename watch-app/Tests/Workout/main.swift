@@ -1,8 +1,8 @@
 // Replays watch CSVs through the same engine the app uses. From the repo root:
 // W=watch-app/FitnessTracker/Watch
-// swiftc -O $W/{Recording,MotionNet,SetTracker,PersonalMemory,WorkoutEngine,SetLog}.swift \
+// swiftc -O $W/{Recording,MotionNet,SetTracker,PersonalMemory,WorkoutEngine,SetLog,MotionWatch,MotionArchive}.swift \
 //   $W/../Exercises.swift watch-app/Tests/Workout/main.swift -o /tmp/workout-test
-// /tmp/workout-test $W/MotionNet.bin [set.csv …]
+// /tmp/workout-test $W/MotionNet.bin [set.csv or workout.motion …]
 import Foundation
 
 let data = try Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1]))
@@ -33,11 +33,11 @@ for i in 0..<15000 {
     precondition(idle.add(s) == nil)
 }
 precondition(idle.live == WorkoutEngine.Live() && idle.finish() == nil)
-precondition(idle.storedSamples < 1500)
+precondition(idle.storedSamples < 3000)       // a minute
 
 // Tracker: opens on sustained activity, counts spikes once, back-dates, closes when quiet.
 func output(_ active: Float, _ rep: Float = 0) -> MotionNet.Output {
-    MotionNet.Output(active: active, names: [-0.1, -2.4], rep: rep, features: [1, 2])
+    MotionNet.Output(active: active, names: [-0.1, -2.4], rep: rep, features: [1, 2], motion: Array(repeating: 0, count: 6))
 }
 var tracker = SetTracker()
 for _ in 0..<50 { precondition(tracker.add(output(0)) == nil) }
@@ -46,31 +46,52 @@ precondition(tracker.open?.reps.count == 5 && tracker.open!.confirmed && tracker
 var finished: SetTracker.Open?
 for _ in 0..<60 { if let s = tracker.add(output(0)) { finished = s } }
 precondition(finished?.reps.count == 5 && tracker.open == nil)
-// A steady tempo rejects a bump between beats and keeps a weak repetition on the beat.
-let beats: [(Int, Float)] = [(10, 0.9), (22, 0.8), (28, 0.3), (34, 0.9), (46, 0.25), (58, 0.9), (70, 0.9)]
-precondition(SetTracker.rhythm(beats.map { SetTracker.Peak(frame: $0.0, height: $0.1) }, .init()) == [10, 22, 34, 46, 58, 70])
-// Lower peaks halfway through each repetition are not repetitions.
-let halves = (0..<14).map { SetTracker.Peak(frame: 10 + 6 * $0, height: $0 % 2 == 0 ? 0.9 : 0.55) }
-precondition(SetTracker.rhythm(halves, .init()) == (0..<7).map { 10 + 12 * $0 })
-// Missing any one of those lower peaks must not double the count.
-for missed in stride(from: 1, to: 13, by: 2) {
-    let rest = halves.indices.filter { $0 != missed }.map { halves[$0] }
-    precondition(SetTracker.rhythm(rest, .init()) == (0..<7).map { 10 + 12 * $0 })
+/// Frames counted as repetitions, for an arm that moves once every `cycle` frames.
+func counted(_ peaks: [(frame: Int, height: Float)], cycle: Int? = nil) -> [Int] {
+    var track = Track(), rhythm = Rhythm(), rest = peaks[...]
+    for t in 0...(peaks.last!.frame + 1) {
+        let x = cycle.map { sin(2 * Float.pi * Float(t) / Float($0)) } ?? 0
+        track.add([x, 0, 0, 0, 2 * x, 0], keep: 265)
+        if let p = rest.first, p.frame == t - 1 { rhythm.add(.init(frame: p.frame, height: p.height), track, .init()); rest.removeFirst() }
+    }
+    return rhythm.pick(.init()).peaks.map(\.frame)
 }
-// Equal peaks are all repetitions, even with a pause in the middle.
-let paused = (0..<12).map { SetTracker.Peak(frame: 10 + 12 * $0 + ($0 > 5 ? 10 : 0), height: 0.9) }
-precondition(SetTracker.rhythm(paused, .init()).count == 12)
+// A steady tempo rejects a bump between beats and keeps a weak repetition on the beat.
+precondition(counted([(10, 0.9), (22, 0.8), (28, 0.3), (34, 0.9), (46, 0.25), (58, 0.9), (70, 0.9)]) == [10, 22, 34, 46, 58, 70])
+// Lifting and lowering both peak. They move in opposite directions, so they are one repetition.
+let both = (0..<14).map { (frame: 40 + 6 * $0, height: Float($0 % 2 == 0 ? 0.9 : 0.8)) }
+precondition(counted(both, cycle: 12) == (0..<7).map { 40 + 12 * $0 })
+// Missing one of the lower peaks changes nothing, and a higher one costs at most one repetition.
+for missed in 1..<13 {
+    let count = counted(both.indices.filter { $0 != missed }.map { both[$0] }, cycle: 12).count
+    precondition(missed % 2 == 1 ? count == 7 : (6...8).contains(count), "\(missed): \(count)")
+}
+// The same peaks are all repetitions when each one follows a whole movement.
+precondition(counted(both, cycle: 6).count == 14)
+// So are equal peaks with a pause in the middle, however long the workout has been.
+precondition(counted((0..<12).map { (10 + 12 * $0 + ($0 > 5 ? 10 : 0), 0.9) }).count == 12)
+precondition(counted((0..<12).map { (5000 + 12 * $0, 0.9) }, cycle: 12).count == 12)
+// After an interruption, the next set starts after the one before it.
+var cut = SetTracker(), halves: [(start: Int, end: Int, reps: [Int])] = []
+for _ in 0..<2 {
+    for i in 0..<131 { _ = cut.add(output(1, i % 20 == 10 ? 0.9 : 0.05)) }     // cut off at the top of the seventh
+    let set = cut.interrupt()!
+    halves.append((set.start, cut.end, set.reps))
+}
+precondition(halves[1].start > halves[0].end && halves.allSatisfy { $0.start <= $0.reps[0] && $0.reps.last! <= $0.end && $0.reps.count == 7 })
 // A heavy set of two clear repetitions counts. One, or two vague ones, does not,
-// unless the same exercise came just before.
-func heavy(_ tracker: inout SetTracker, reps: Int, height: Float) -> Int? {
+// unless they took long or the same exercise came just before.
+func heavy(_ tracker: inout SetTracker, reps: Int, height: Float, after: Int = 5) -> Int? {
     var found: Int?
-    for i in 0..<(20 * reps + 10) { _ = tracker.add(output(1, i % 20 == 19 && i < 20 * reps ? height : 0.05)) }
+    for i in 0..<(20 * reps + after) { _ = tracker.add(output(1, i % 20 == 19 && i < 20 * reps ? height : 0.05)) }
     for _ in 0..<60 { if let s = tracker.add(output(0)) { found = s.reps.count } }
     return found
 }
 var lifter = SetTracker()
 precondition(heavy(&lifter, reps: 2, height: 0.6) == nil && heavy(&lifter, reps: 1, height: 0.9) == nil)
 precondition(heavy(&lifter, reps: 2, height: 0.9) == 2 && heavy(&lifter, reps: 2, height: 0.6) == 2)
+var slow = SetTracker()
+precondition(heavy(&slow, reps: 2, height: 0.6, after: 25) == 2)
 var nameless = SetTracker.Tuning()
 nameless.other = 0
 var stray = SetTracker(tuning: nameless)
@@ -79,6 +100,86 @@ precondition(heavy(&stray, reps: 3, height: 0.9) == nil && heavy(&stray, reps: 5
 for _ in 0..<100 { precondition(tracker.add(output(1)) == nil) }
 for _ in 0..<60 { precondition(tracker.add(output(0)) == nil) }
 print("Engine, wrist frame and tracker checks passed")
+
+// Any delivery rate becomes 50 Hz, on-time samples stay as they are, and gaps are reported.
+for rate in [10.0, 20, 25, 40, 49.75, 100, 200] {
+    var steady = Steady(), count = 0
+    for i in 0..<Int(20 * rate) {
+        let t = Double(i) / rate, x = Float(sin(t))
+        for y in steady.add(t, [x])! {
+            count += 1
+            precondition(abs(y[0]) <= 1.0001 && (rate != 49.75 || y[0] == x))
+        }
+    }
+    precondition((980...1000).contains(count), "\(rate) Hz gave \(count)")
+}
+var gaps = Steady()
+precondition(gaps.add(0, [1])! == [[1]] && gaps.add(0, [1])! == [] && gaps.add(6, [1]) == nil && gaps.add(6.02, [2])! == [[2]])
+precondition((148...150).contains(gaps.add(9.02, [2])!.count))
+
+// Calm seconds with the arm pointing up hint at the other wrist. Sets and movement do not count.
+func rest(_ x: Float, seconds: Int, level: Float = 0, shake: Float = 0, _ check: inout WristCheck) {
+    for i in 0..<(50 * seconds) { check.add([x + (i % 2 == 0 ? shake : -shake), 0, 0, 0, 0, 0], level: level) }
+}
+var wrist = WristCheck()
+rest(-1, seconds: 30, level: 0.5, &wrist); rest(-1, seconds: 30, shake: 0.5, &wrist); rest(-0.5, seconds: 30, &wrist)
+precondition(!wrist.otherWrist)
+rest(1, seconds: 60, &wrist); rest(-1, seconds: 29, &wrist); precondition(!wrist.otherWrist)
+rest(-1, seconds: 1, &wrist); precondition(wrist.otherWrist)
+rest(1, seconds: 1, &wrist); precondition(!wrist.otherWrist)
+let swapped = WorkoutEngine(net: net, frame: left)
+for i in 0..<1600 { _ = swapped.add(Sample(uptime: Double(i) / 50, values: [0, 0, 0, 0, 0, 0, -1, 0, 0, 0, 0, 0, 1])) }
+precondition(swapped.live.otherWrist)
+swapped.switchWrist()
+for i in 1600..<3200 { _ = swapped.add(Sample(uptime: Double(i) / 50, values: [0, 0, 0, 0, 0, 0, -1, 0, 0, 0, 0, 0, 1])) }
+precondition(!swapped.live.otherWrist)
+
+// The motion watchdog restarts a dead stream, waits longer each time and stays calm otherwise.
+var guardian = MotionWatch(), actions: [(Double, MotionWatch.Action)] = []
+for t in stride(from: 0.0, to: 60, by: 1) {
+    let action = guardian.check(now: t, fresh: min(t, 10), paused: false)
+    if action != .none { actions.append((t, action)) }
+    if t == 13 { precondition(!guardian.blind) }
+}
+precondition(actions.map(\.0) == [13, 16, 22, 34, 58] && actions.allSatisfy { $0.1 == .restartMotion } && guardian.blind)
+precondition(guardian.check(now: 61, fresh: 60.9, paused: false) == .none && !guardian.blind)
+precondition(guardian.check(now: 70, fresh: 60, paused: true) == .resumeSession && guardian.check(now: 73, fresh: 60, paused: true) == .restartMotion)
+var sleeper = MotionWatch()
+sleeper.woke(at: 100)
+precondition(sleeper.check(now: 100, fresh: 10, paused: false) == .none && sleeper.check(now: 103, fresh: 10, paused: false) == .restartMotion)
+
+// A stream that repeats one value stays dead however often it is restarted, and a healthy one is left alone.
+func simulate(frozenFrom: Double) -> (restarts: Int, blind: Int) {
+    var watch = MotionWatch(), pulse = Pulsing(), health = MotionHealth(), fresh = 0.0, restarts = 0, blind = 0
+    for i in 0..<(600 * 50) {
+        let t = Double(i) / 50
+        if pulse.alive(Sample(uptime: t, values: [min(t, frozenFrom)]), &health) { fresh = t }
+        guard i % 50 == 0 else { continue }
+        if watch.check(now: t, fresh: fresh, paused: false) == .restartMotion { restarts += 1; pulse = Pulsing() }
+        if watch.blind { blind += 1 }
+    }
+    return (restarts, blind)
+}
+precondition(simulate(frozenFrom: 600) == (0, 0))
+let frozen = simulate(frozenFrom: 60)
+precondition(frozen.restarts < 30 && frozen.blind > 520, "\(frozen)")
+
+// A whole workout survives its file, and a crash loses only the last block.
+let header = MotionArchive.Header(workout: UUID(), person: UUID(), start: Date(timeIntervalSince1970: 5), uptime: 7, rightWrist: true, crownLeft: false, model: "m")
+let motion = (0..<1200).map { i in Sample(uptime: 7 + Double(i) * 0.0201, values: (0..<13).map { sin(Double(i) / 9 + Double($0)) }) }
+let archiveURL = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".motion")
+let writer = ArchiveWriter(url: archiveURL, header: header)!
+motion.forEach(writer.add)
+await writer.close()
+let stored = try Data(contentsOf: archiveURL)
+try FileManager.default.removeItem(at: archiveURL)
+let (h, read) = MotionArchive.decode(stored)!
+precondition(h.workout == header.workout && h.rightWrist && h.start == header.start && read.count == 1200)
+for (a, b) in zip(motion, read) {
+    precondition(abs(a.uptime - b.uptime) < 1e-6 && (0..<9).allSatisfy { abs(a.values[$0] - b.values[$0]) < 0.002 })
+}
+precondition(MotionArchive.decode(stored.dropLast(20))!.1.count == 1000 && MotionArchive.decode(Data([1, 2, 3])) == nil)
+print("Delivery rate, wrist, watchdog and archive checks passed")
 
 // Personal memory: a correction changes the next answer, survives saving, and can be undone.
 var memory = PersonalMemory()
@@ -116,7 +217,8 @@ var today = SetLog()
 let sure = found([("Squats", 0.95), ("Lunges", 0.05)], at: 0)
 precondition(sure.sure && !sure.needsCheck && sure.title == "Squats" && sure.reps == 8)
 let unsure = found([("Lat Rows", 0.5), ("Other", 0.3), ("Lat Pulldowns", 0.1), ("Dips", 0.05), ("Squats", 0.05)], at: 100)
-precondition(unsure.title == "Lat Rows?" && unsure.alternatives == ["Lat Pulldowns", "Dips"])
+precondition(unsure.title == "Lat Rows?" && unsure.alternatives() == ["Lat Pulldowns", "Dips"])
+precondition(unsure.alternatives(known: ["Squats": 2]) == ["Squats", "Lat Pulldowns"])
 let unnamed = found([("Other", 0.9), ("Dips", 0.1)], at: 200)
 precondition(unnamed.exercise == "Dips" && unnamed.needsCheck)
 precondition(found([], at: 0).exercise == "Exercise")
@@ -149,10 +251,38 @@ precondition(pair[twins[1].id]!.exercise == "Lat Pulldowns" && pair[twins[1].id]
 precondition(pair.unchecked == 1 && pair[far.id]!.needsCheck)
 let saved = try JSONDecoder().decode(LoggedSet.self, from: JSONEncoder().encode(pair.sets[0]))
 precondition(saved.exercise == "Lat Pulldowns" && saved.confirmed)
+// Push-ups and dips look alike to a watch, so a small doubt is enough to ask.
+precondition(found([("Push Ups", 0.82), ("Dips", 0.08)], at: 0).needsCheck && !found([("Push Ups", 0.96), ("Dips", 0.02)], at: 0).needsCheck)
+// Slower last repetitions are reported only when clear, and never for a count someone changed.
+func paced(_ gaps: [Double]) -> LoggedSet {
+    let times = gaps.reduce(into: [0.0]) { $0.append($0.last! + $1) }
+    return LoggedSet(found: DetectedSet(start: 0, end: 60, repTimes: times, guesses: [], evidence: [], features: [], samples: []),
+                     start: .now, end: .now)
+}
+precondition(paced([3, 3, 3, 3.2, 4, 4.4]).slowdown == 40 && paced([3, 3, 3, 3, 3, 3.2]).slowdown == nil)
+precondition(paced([3, 3, 3, 3, 3, 9]).slowdown == nil && paced([3, 5, 5]).slowdown == nil && paced([3, 3, 3, 3, 5, 2.9]).slowdown == nil)
+var tired = SetLog([paced([3, 3, 3, 3.2, 4, 4.4])])
+tired.setRepsLeft("1", for: tired.sets[0].id)
+precondition(tired.sets[0].effort == "1 left · slowed 40%")
+tired.setReps(8, for: tired.sets[0].id)
+precondition(tired.sets[0].effort == "1 left")
+_ = tired.setLoad(Load(weight: 10), for: tired.sets[0].id)
+precondition(tired.total(eachSide: []) == (8, 80) && tired.total(eachSide: ["Exercise"]) == (16, 160))
 print("Set log checks passed")
 
 func column(_ rows: [[Substring]], _ name: String) -> Int { rows[0].firstIndex { $0 == name }! }
 let dump = CommandLine.arguments.contains("--dump")
+func replay(_ samples: [Sample], _ frame: WristFrame) -> [DetectedSet] {
+    let engine = WorkoutEngine(net: net, frame: frame)
+    return samples.compactMap(engine.add) + [engine.finish()].compactMap { $0 }
+}
+for path in CommandLine.arguments.dropFirst(2) where path.hasSuffix(".motion") {
+    let (header, samples) = MotionArchive.decode(try Data(contentsOf: URL(fileURLWithPath: path)))!
+    print((path as NSString).lastPathComponent, header.start, samples.count, "samples")
+    for set in replay(samples, WristFrame(rightWrist: header.rightWrist, turned: header.crownLeft)) {
+        print(" ", header.start.addingTimeInterval(set.start - header.uptime), set.guesses[0].name, "\(Int(set.guesses[0].probability * 100))%", "x\(set.repTimes.count)")
+    }
+}
 for path in CommandLine.arguments.dropFirst(2) where path.hasSuffix(".csv") {
     let rows = try String(contentsOfFile: path, encoding: .utf8).split(separator: "\n")
         .map { $0.split(separator: ",", omittingEmptySubsequences: false) }
@@ -165,13 +295,7 @@ for path in CommandLine.arguments.dropFirst(2) where path.hasSuffix(".csv") {
         }
         continue
     }
-    let engine = WorkoutEngine(net: net, frame: left)
-    var sets = [DetectedSet](), live = [Int]()
-    for s in samples {
-        if let done = engine.add(s) { sets.append(done) }
-        live.append(engine.live.reps)
-    }
-    if let last = engine.finish() { sets.append(last) }
+    let sets = replay(samples, left)
     let truth = rows[1][column(rows, "completed_reps")]
     print((path as NSString).lastPathComponent, rows[1][0], truth, "->",
           sets.map { "\($0.guesses[0].name) \(Int($0.guesses[0].probability * 100))% x\($0.repTimes.count)" })

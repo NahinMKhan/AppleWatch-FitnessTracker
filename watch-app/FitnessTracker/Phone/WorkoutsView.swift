@@ -57,7 +57,7 @@ private struct WorkoutCard: View {
                     }
                     .font(.subheadline.weight(.semibold)).foregroundStyle(.orange)
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("\(workout.unchecked) names to check")
+                    .accessibilityLabel(workout.unchecked == 1 ? "1 name to check" : "\(workout.unchecked) names to check")
                 }
             }
             Text("\(workout.start, format: .dateTime.hour().minute()) · \(workout.summary)").font(.subheadline).foregroundStyle(.secondary)
@@ -138,7 +138,7 @@ struct WorkoutDetail: View {
         HStack(spacing: 12) {
             Text("\(number)").foregroundStyle(.secondary).frame(minWidth: 16)
             VStack(alignment: .leading, spacing: 2) {
-                Text(set.reps.map { $0 == 1 ? "1 rep" : "\($0) reps" } ?? "No reps")
+                Text(set.repsText)
                 if !set.note.isEmpty { Text(set.note).font(.caption).foregroundStyle(.secondary) }
             }
             Spacer()
@@ -181,6 +181,7 @@ private struct SetEditor: View {
                     Stepper(value: Binding { set.reps ?? 0 } set: { set.reps = $0 }, in: 0...500) {
                         LabeledContent("Reps", value: "\(set.reps ?? 0)")
                     }
+                    Toggle("Each side", isOn: Binding { set.eachSide == true } set: { set.eachSide = $0 })
                     HStack {
                         Text("Weight")
                         TextField("Bodyweight", text: $weight)
@@ -188,7 +189,7 @@ private struct SetEditor: View {
                         if !weight.isEmpty { Text(set.unit).foregroundStyle(.secondary) }
                     }
                 } footer: {
-                    Text("Your watch learns from the names you fix.")
+                    Text("Each side is for one arm at a time, and counts the reps twice. Your watch learns from the names you fix.")
                 }
                 .listRowBackground(Style.surface)
                 Section {

@@ -61,10 +61,39 @@ private struct RecordingExport: Transferable {
     }
 }
 
+/// Everything one workout recorded, sets or not. Useful when the watch missed something.
+private struct WholeWorkout: Identifiable {
+    let id: URL
+    let files: [URL]                // motion and diary
+    let date: Date
+    let bytes: Int64
+
+    static func all() -> [WholeWorkout] {
+        let extras = ((try? RecordingFiles.pending()) ?? []).filter { $0.pathExtension != "csv" }
+        return Dictionary(grouping: extras) { $0.deletingPathExtension() }.map { name, files in
+            let facts = files.compactMap { try? $0.resourceValues(forKeys: [.creationDateKey, .fileSizeKey]) }
+            return WholeWorkout(id: name, files: files, date: start(files) ?? facts.compactMap(\.creationDate).min() ?? .distantPast,
+                                bytes: facts.reduce(0) { $0 + Int64($1.fileSize ?? 0) })
+        }
+        .sorted { $0.date > $1.date }
+    }
+
+    /// The diary's first line has the time the workout began. The file's own date is when it arrived.
+    private static func start(_ files: [URL]) -> Date? {
+        struct Line: Decodable { let time: Date }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        guard let diary = files.first(where: { $0.pathExtension == "diary" }), let text = try? Data(contentsOf: diary),
+              let first = text.split(separator: 10).first else { return nil }
+        return try? decoder.decode(Line.self, from: first).time
+    }
+}
+
 /// The raw motion files, for training and research.
 struct RecordingsView: View {
     @ObservedObject var store: HistoryStore
     @State private var files: [PhoneRecording]?
+    @State private var whole: [WholeWorkout] = []
     @State private var bytes: Int64 = 0
     @State private var deleting = false
     @Environment(\.dismiss) private var dismiss
@@ -73,7 +102,7 @@ struct RecordingsView: View {
         NavigationStack {
             Group {
                 if let files {
-                    if files.isEmpty {
+                    if files.isEmpty && whole.isEmpty {
                         ContentUnavailableView("No recordings", systemImage: "waveform.path",
                                                description: Text("Motion files from your watch are kept here for export."))
                     } else { recordings(files) }
@@ -94,19 +123,20 @@ struct RecordingsView: View {
         .task { await load() }
         .confirmationDialog("Delete all motion files?", isPresented: $deleting, titleVisibility: .visible) {
             Button("Delete files", role: .destructive) {
-                files?.forEach { try? FileManager.default.removeItem(at: $0.id) }
+                (files?.map(\.id) ?? []).forEach { try? FileManager.default.removeItem(at: $0) }
+                whole.flatMap(\.files).forEach { try? FileManager.default.removeItem(at: $0) }
                 Task { await load() }
             }
         } message: { Text("Your workouts and progress stay. Files that were never exported can't be recovered.") }
     }
 
     private func load() async {
-        let found = await Task.detached { () -> ([PhoneRecording], Int64) in
-            let urls = (try? RecordingFiles.all()) ?? []
+        let found = await Task.detached { () -> ([PhoneRecording], [WholeWorkout], Int64) in
+            let urls = (try? RecordingFiles.all()) ?? [], whole = WholeWorkout.all()
             let size = urls.reduce(Int64(0)) { $0 + Int64((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) }
-            return (urls.map(PhoneRecording.init).sorted { $0.date > $1.date }, size)
+            return (urls.map(PhoneRecording.init).sorted { $0.date > $1.date }, whole, size + whole.reduce(0) { $0 + $1.bytes })
         }.value
-        (files, bytes) = found
+        (files, whole, bytes) = found
     }
 
     private func entry(_ file: PhoneRecording) -> SetEntry? {
@@ -136,6 +166,19 @@ struct RecordingsView: View {
                 Button("Delete motion files", role: .destructive) { deleting = true }
             }
             .listRowBackground(Style.surface)
+            if !whole.isEmpty {
+                Section {
+                    ForEach(whole) { workout in
+                        ShareLink(items: workout.files) {
+                            LabeledContent(workout.date.formatted(date: .abbreviated, time: .shortened),
+                                           value: workout.bytes.formatted(.byteCount(style: .file)))
+                        }
+                    }
+                } header: { Text("Whole workouts") } footer: {
+                    Text("All motion of a workout, with a log of the sensors. Share one when the watch missed a set.")
+                }
+                .listRowBackground(Style.surface)
+            }
             ForEach(sessions, id: \.first?.session) { files in section(files) }
         }
         .scrollContentBackground(.hidden)

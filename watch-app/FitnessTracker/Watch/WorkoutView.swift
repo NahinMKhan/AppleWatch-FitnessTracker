@@ -78,7 +78,7 @@ struct WorkoutView: View {
                         ForEach([45, 60, 90, 120, 180, 240], id: \.self) { Text("\($0) s").tag($0) }
                     }
                     Toggle("Tap every rep", isOn: $repTaps)
-                    Text("One strong tap: set logged. Two: check the name. Three: rest is over.")
+                    Text("One strong tap: set logged. Two: check the name. Three: rest is over. Four: tracking stopped.")
                         .font(.caption2).foregroundStyle(.secondary)
                 }
                 Section("Apple Health") {
@@ -152,7 +152,7 @@ struct WorkoutView: View {
                 Section("iPhone sync") {
                     Text("\(sync.pendingCount) awaiting delivery")
                     if let error = sync.error { Text(error).font(.caption) }
-                    Button("Retry pending") { sync.sendPending() }
+                    Button("Retry pending") { sync.sendPending(retry: true) }
                     Button("Resend all") { sync.sendPending(resendAll: true) }
                 }
             }

@@ -7,17 +7,23 @@ struct SetTracker {
         var on: Float = 0.8          // smoothed set probability that opens a set
         var off: Float = 0.35
         var smooth: Float = 0.12
-        var back = 5.0               // seconds of repetitions recovered when a set opens
-        var floor: Float = 0.2       // smallest peak worth considering as a repetition
-        var bias = 1.0               // evidence added to each peak
+        var back = 5.0               // seconds a set starts before it opens
+        var far = 20.0               // seconds before a set opens in which its repetitions may lie
+        var floor: Float = 0.1       // smallest peak worth considering as a repetition
+        var bias = 0.7               // evidence added to each peak
         var steady = 5.0             // penalty for an uneven tempo
-        var even: Float = 0.8        // every other peak below this share is a half repetition
-        var skip = 1.5               // a gap this many times the usual one may hide a missed peak
+        var alike = 2.0              // evidence for two cycles in a row that move the same way
+        var level = 0.5              // share of the set's usual height that moves the bar for a peak
+        var usual = 0.5              // log odds of the usual peak at which the bar does not move
+        var reach = 70               // frames; the longest gap between two repetitions
+        var points = 12              // samples taken along a cycle
         var openReps = 4
         var quiet = 5.0              // seconds without evidence before closing
         var evidence: Float = 0.5
-        var few = 2                  // a heavy set may be this short if every repetition is clear
-        var clear: Float = 0.7       // smallest peak in such a set
+        var few = 2                  // a heavy set may be this short if it is convincing
+        var clear: Float = 0.7       // smallest peak that makes such a set convincing
+        var chain = 5.0              // or the total evidence of its repetitions
+        var long = 8.0               // or this many seconds of exercise
         var again: Float = 0.5       // smallest peak when it repeats the previous exercise
         var sure = 0.6               // probability its name needs
         var other: Int?              // index of the name for unknown exercises
@@ -27,7 +33,7 @@ struct SetTracker {
 
     struct Open {
         var start: Int
-        var peaks: [Peak] = []
+        fileprivate(set) var rhythm = Rhythm()
         var reps: [Int] = []
         var score: [Double]
         var features: [Double]
@@ -36,19 +42,23 @@ struct SetTracker {
     }
 
     static let hop = 8.0 / 50
-    /// 0.56 to 9.6 seconds per repetition.
-    private static let periods = (0..<18).map { 3.5 * pow(60 / 3.5, Double($0) / 17) }
     let tuning: Tuning
     private(set) var time = -1
     private(set) var open: Open?
     private(set) var end = 0
+    private(set) var level: Float = 0     // smoothed set probability
     private var previous: Int?      // name of the last set
-    private var level: Float = 0
+    private var earliest = 0        // first frame after the last set
     private var recent: [Peak] = []
     private var before: Float = 0
     private var newest: Float = 0
+    private var track = Track()
 
     init(tuning: Tuning = Tuning()) { self.tuning = tuning }
+
+    private var far: Int { Int((tuning.far / Self.hop).rounded()) }
+    /// No set, open or still to come, starts before this frame.
+    var oldest: Int { (open?.start ?? time) - far - tuning.reach }
 
     /// Height of the previous frame if it was a local maximum.
     private mutating func peak(_ p: Float) -> Float? {
@@ -56,97 +66,28 @@ struct SetTracker {
         return newest >= tuning.floor && newest > before && newest >= p ? newest : nil
     }
 
-    /// Chooses the peaks that form the most convincing steady set. A weak peak
-    /// that falls on the beat is kept, and a strong one between beats or
-    /// during setup is dropped, so an earlier count can still be corrected.
-    static func rhythm(_ peaks: [Peak], _ tuning: Tuning) -> [Int] {
-        guard !peaks.isEmpty else { return [] }
-        let gain = peaks.map { p -> Double in
-            let v = Double(p.height)
-            return log(v / (1 - v + 1e-4)) + tuning.bias
-        }
-        var best = -Double.infinity, pick = [Peak]()
-        for period in periods {
-            var total = gain, back = [Int](repeating: -1, count: peaks.count)
-            for b in peaks.indices.dropFirst() {
-                var link = 0.0
-                for a in 0..<b {
-                    let r = log(Double(peaks[b].frame - peaks[a].frame) / period)
-                    let value = total[a] - tuning.steady * r * r
-                    if value > link { link = value; back[b] = a }
-                }
-                total[b] += link
-            }
-            let top = total.max()!
-            guard top > best else { continue }
-            best = top
-            pick = []
-            var i = total.firstIndex(of: top)!
-            while i >= 0 { pick.append(peaks[i]); i = back[i] }
-        }
-        pick.reverse()
-        // Many movements produce a second, lower peak halfway. It shows as
-        // alternation, which real repetitions do not have.
-        if pick.count >= 6 {
-            let (a, b) = halves(pick, tuning.skip)
-            let height = median(a)
-            let lower = b.filter { $0.height < height }.count
-            if !b.isEmpty && median(b) < tuning.even * height && Double(lower) >= 0.8 * Double(b.count) { pick = a }
-        }
-        return pick.map(\.frame)
-    }
-
-    /// Splits steady peaks into the higher and the lower of two alternating kinds.
-    ///
-    /// The network sometimes misses a peak, which leaves a long gap. The same kind
-    /// may follow itself only across such a gap, so one miss does not swap the two
-    /// for the rest of the set.
-    private static func halves(_ peaks: [Peak], _ skip: Double) -> (high: [Peak], low: [Peak]) {
-        let gaps = zip(peaks.dropFirst(), peaks).map { Double($0.frame - $1.frame) }
-        let limit = skip * median(gaps)
-        var high = Double(peaks[0].height), low = -high, back = [(high: Bool, low: Bool)]()
-        for (p, gap) in zip(peaks.dropFirst(), gaps) {
-            let v = Double(p.height), far = gap >= limit
-            let stay = (high: far && high > low, low: far && low > high)
-            back.append(stay)
-            (high, low) = ((stay.high ? high : low) + v, (stay.low ? low : high) - v)
-        }
-        var kind = high >= low, a = [Peak](), b = [Peak]()
-        for i in peaks.indices.reversed() {
-            if kind { a.append(peaks[i]) } else { b.append(peaks[i]) }
-            if i > 0, !(kind ? back[i - 1].high : back[i - 1].low) { kind.toggle() }
-        }
-        return (a.reversed(), b.reversed())
-    }
-
-    private static func median(_ p: [Peak]) -> Float { median(p.map(\.height)) }
-
-    private static func median<T: BinaryFloatingPoint>(_ values: [T]) -> T {
-        let h = values.sorted(), n = h.count
-        return (h[(n - 1) / 2] + h[n / 2]) / 2
-    }
-
     /// Returns the set that just finished, if any.
     mutating func add(_ o: MotionNet.Output) -> Open? {
         time += 1
         level += tuning.smooth * (o.active - level)
+        track.add(o.motion, keep: far + 2 * tuning.reach)
         let top = peak(o.rep)
         if open == nil && level >= tuning.on {
             // The smoothed probability crosses late, so the first repetitions
             // have often been seen already.
-            let start = max(0, time - Int((tuning.back / Self.hop).rounded()))
-            open = Open(start: start, peaks: recent.filter { $0.frame >= start },
+            open = Open(start: max(earliest, time - Int((tuning.back / Self.hop).rounded())),
                         score: Array(repeating: 0, count: o.names.count),
                         features: Array(repeating: 0, count: o.features.count))
+            for p in recent where p.frame >= max(earliest, time - far) { open!.rhythm.add(p, track, tuning) }
             end = time
         }
         guard var set = open else {
-            if let top { recent = Array((recent + [Peak(frame: time - 1, height: top)]).suffix(12)) }
+            if let top { recent = recent.filter { $0.frame >= time - far } + [Peak(frame: time - 1, height: top)] }
             return nil
         }
         if let top {
-            set.peaks.append(Peak(frame: time - 1, height: top))
-            set.reps = Self.rhythm(set.peaks, tuning)
+            set.rhythm.add(Peak(frame: time - 1, height: top), track, tuning)
+            set.reps = set.rhythm.pick(tuning).peaks.map(\.frame)
         }
         if o.active > tuning.evidence {
             let w = Double(o.active)
@@ -163,20 +104,137 @@ struct SetTracker {
     /// Also called when the workout ends, so a final set is never lost.
     mutating func close() -> Open? {
         defer { open = nil; recent = [] }
-        guard var set = open, set.confirmed || short(set) else { return nil }
+        guard var set = open, !set.rhythm.isEmpty else { return nil }
+        let (peaks, evidence) = set.rhythm.pick(tuning)
+        set.reps = peaks.map(\.frame)
+        if peaks.count > 1 {        // the first repetition began about one repetition earlier
+            set.start = min(set.start, max(earliest, 2 * set.reps[0] - set.reps[1]))
+        }
+        end = max(end, set.reps.last!)
+        earliest = end + 1
+        guard set.confirmed || short(set, lowest: peaks.map(\.height).min()!, evidence) else { return nil }
         set.confirmed = true
-        previous = set.score.indices.max { set.score[$0] < set.score[$1] }
+        previous = name(set)
         return set
     }
 
+    /// Motion stopped, so nothing before now belongs to the next set, and a peak
+    /// in the newest frame needs no later one to confirm it.
+    mutating func interrupt() -> Open? {
+        if open != nil, let top = peak(0) { open!.rhythm.add(Peak(frame: time, height: top), track, tuning) }
+        defer { earliest = time + 1; (before, newest) = (0, 0) }
+        return close()
+    }
+
+    private func name(_ set: Open) -> Int? { set.score.indices.max { set.score[$0] < set.score[$1] } }
+
     /// Whether a set that ended early was a heavy one rather than a stray movement.
-    private func short(_ set: Open) -> Bool {
-        guard set.reps.count >= tuning.few, set.weight > 0,
-              let name = set.score.indices.max(by: { set.score[$0] < set.score[$1] }), name != tuning.other,
-              let lowest = set.peaks.filter({ set.reps.contains($0.frame) }).map(\.height).min() else { return false }
-        if name == previous { return lowest >= tuning.again }
+    private func short(_ set: Open, lowest: Float, _ evidence: Double) -> Bool {
+        guard set.reps.count >= tuning.few, set.weight > 0, let name = name(set), name != tuning.other else { return false }
+        if name == previous && lowest >= tuning.again { return true }
         let scores = set.score.map { $0 / set.weight }
         let probability = 1 / scores.reduce(0) { $0 + exp($1 - scores[name]) }
-        return lowest >= tuning.clear && probability >= tuning.sure
+        return probability >= tuning.sure
+            && (lowest >= tuning.clear || evidence >= tuning.chain || set.weight * Self.hop >= tuning.long)
+    }
+}
+
+/// The motion of the last frames, for comparing one repetition with the one before.
+struct Track {
+    /// Acceleration and rotation in units of a usual movement. The last two places stay empty.
+    private typealias Move = SIMD8<Double>
+    private var raw: [Move] = []
+    private var frames: [Move] = []
+    private var first = 0           // frame number of frames[0]
+
+    /// A frame is the mean of three, so it is complete once the next one arrives.
+    mutating func add(_ motion: [Float], keep: Int) {
+        var m = Move()
+        for i in 0..<6 { m[i] = Double(motion[i]) / (i < 3 ? 0.3 : 1.5) }
+        if raw.isEmpty { raw = [m] }
+        raw.append(m)
+        guard raw.count > 2 else { return }
+        frames.append((raw[0] + raw[1] + raw[2]) / 3)
+        raw.removeFirst()
+        if frames.count > 2 * keep {
+            frames.removeFirst(keep)
+            first += keep
+        }
+    }
+
+    /// Correlation of the motion between two peaks with the equally long stretch before the first.
+    func similar(_ a: Int, _ b: Int, _ points: Int) -> Double {
+        let x = cycle(2 * a - b, a, points), y = cycle(a, b, points)
+        func dot(_ p: [Move], _ q: [Move]) -> Double { zip(p, q).reduce(0) { $0 + ($1.0 * $1.1).sum() } }
+        return dot(x, y) / (dot(x, x) * dot(y, y) + 1e-6).squareRoot()
+    }
+
+    /// The motion from frame a to frame b, minus its mean, at evenly spaced points.
+    private func cycle(_ a: Int, _ b: Int, _ points: Int) -> [Move] {
+        let last = frames.count - 1
+        let y = (0..<points).map { i -> Move in
+            let x = min(max(0, Double(a - first) + Double(b - a) * Double(i) / Double(points - 1)), Double(last))
+            let j = max(0, min(Int(x), last - 1))
+            return frames[j] + (x - Double(j)) * (frames[min(j + 1, last)] - frames[j])
+        }
+        let mean = y.reduce(Move(), +) / Double(points)
+        return y.map { $0 - mean }
+    }
+}
+
+/// The peaks of one set, and which of them are repetitions.
+///
+/// A weak peak that falls on the beat is kept, and a strong one between beats or
+/// during setup is dropped. Lifting and lowering often both give a peak, but they
+/// move in opposite directions, so they do not follow each other well.
+struct Rhythm {
+    /// 0.56 to 9.6 seconds per repetition.
+    private static let periods = (0..<18).map { log(3.5 * pow(60 / 3.5, Double($0) / 17)) }
+    private struct Link { let from: Int; let extra, gap: Double }
+    private var peaks: [SetTracker.Peak] = []
+    private var odds: [Double] = []
+    private var links: [[Link]] = []    // to each peak, from the ones it may follow
+    var isEmpty: Bool { peaks.isEmpty }
+
+    mutating func add(_ p: SetTracker.Peak, _ track: Track, _ tuning: SetTracker.Tuning) {
+        links.append(peaks.indices.reversed().prefix { p.frame - peaks[$0].frame <= tuning.reach }.reversed().map {
+            Link(from: $0, extra: tuning.alike * track.similar(peaks[$0].frame, p.frame, tuning.points),
+                 gap: log(Double(p.frame - peaks[$0].frame)))
+        })
+        peaks.append(p)
+        odds.append(log(Double(p.height) / (1 - Double(p.height) + 1e-4)))
+    }
+
+    /// The chain of peaks with the most evidence, and that evidence.
+    private func steadiest(_ bias: Double, _ steady: Double) -> ([Int], Double) {
+        var best = -Double.infinity, pick = [Int]()
+        for period in Self.periods {
+            var total = odds.map { $0 + bias }, back = [Int](repeating: -1, count: odds.count)
+            for b in links.indices {
+                var most = 0.0
+                for link in links[b] {
+                    let r = link.gap - period, value = total[link.from] + link.extra - steady * r * r
+                    if value > most { most = value; back[b] = link.from }
+                }
+                total[b] += most
+            }
+            let top = total.max()!
+            guard top > best else { continue }
+            best = top
+            pick = []
+            var i = total.firstIndex(of: top)!
+            while i >= 0 { pick.append(i); i = back[i] }
+        }
+        return (pick.reversed(), best)
+    }
+
+    /// The repetitions, and how convincing they are.
+    func pick(_ t: SetTracker.Tuning) -> (peaks: [SetTracker.Peak], evidence: Double) {
+        guard !peaks.isEmpty else { return ([], 0) }
+        let (first, evidence) = steadiest(t.bias, t.steady)
+        // In a set of high peaks a low one is less likely to be a repetition, and the other way round.
+        let heights = first.map { odds[$0] }.sorted(), n = heights.count
+        let usual = (heights[(n - 1) / 2] + heights[n / 2]) / 2
+        return (steadiest(t.bias - t.level * (usual - t.usual), t.steady).0.map { peaks[$0] }, evidence)
     }
 }

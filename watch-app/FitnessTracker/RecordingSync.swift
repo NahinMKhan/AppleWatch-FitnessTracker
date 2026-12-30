@@ -12,6 +12,45 @@ enum RecordingFiles {
             .filter { $0.pathExtension == "csv" && UUID(uuidString: $0.deletingPathExtension().lastPathComponent) != nil }
     }
 
+    /// Whole workouts and their diaries travel like recordings but are not sets.
+    static let extras: Set = ["motion", "diary"]
+
+    static func pending() throws -> [URL] {
+        try FileManager.default.contentsOfDirectory(at: .documentsDirectory, includingPropertiesForKeys: nil)
+            .filter { accepts($0.lastPathComponent) }
+    }
+
+    /// Guards against odd names from the other device.
+    static func accepts(_ name: String) -> Bool {
+        let parts = name.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
+        return parts.count == 2 && UUID(uuidString: parts[0])?.uuidString == parts[0] && (parts[1] == "csv" || extras.contains(parts[1]))
+    }
+
+    #if os(watchOS)
+    private static let unfinished = URL.applicationSupportDirectory.appendingPathComponent("unfinished", isDirectory: true)
+
+    /// Files being written stay out of the sync until the workout is over.
+    static func beginWorkout() -> (motion: URL, diary: URL) {
+        finishWorkouts()                     // left over from a crash
+        try? FileManager.default.createDirectory(at: unfinished, withIntermediateDirectories: true)
+        let name = UUID().uuidString
+        return (unfinished.appendingPathComponent(name + ".motion"), unfinished.appendingPathComponent(name + ".diary"))
+    }
+
+    /// Files of the workout that just ended, and of any that crashed.
+    static func workouts() -> [URL] {
+        (try? FileManager.default.contentsOfDirectory(at: unfinished, includingPropertiesForKeys: nil)) ?? []
+    }
+
+    static func finishWorkouts() {
+        for file in workouts() {
+            let place = URL.documentsDirectory.appendingPathComponent(file.lastPathComponent)
+            try? FileManager.default.moveItem(at: file, to: place)
+            excludeFromBackup(place)
+        }
+    }
+    #endif
+
     static func excludeFromBackup(_ file: URL) {
         var url = file
         var values = URLResourceValues()
@@ -43,16 +82,18 @@ final class RecordingSync: NSObject, ObservableObject, WCSessionDelegate {
 
     #if os(watchOS)
     @Published private(set) var pendingCount = 0
+    private var sent: Set<String> = []       // an older phone app never confirms the newer kinds of files
     private var delivered = Set(UserDefaults.standard.stringArray(forKey: "delivered") ?? [])
 
     // Keep originals until and after the phone confirms durable storage.
-    func sendPending(resendAll: Bool = false) {
+    func sendPending(retry: Bool = false, resendAll: Bool = false) {
         do {
+            if retry || resendAll { sent.removeAll() }
             if resendAll {
                 delivered.removeAll()
                 UserDefaults.standard.removeObject(forKey: "delivered")
             }
-            let files = try RecordingFiles.all().filter { !delivered.contains($0.lastPathComponent) }
+            let files = try RecordingFiles.pending().filter { !delivered.contains($0.lastPathComponent) }
             pendingCount = files.count
             guard !files.isEmpty, WCSession.isSupported() else { return }
             let session = WCSession.default
@@ -63,7 +104,7 @@ final class RecordingSync: NSObject, ObservableObject, WCSessionDelegate {
             }
             error = nil
             let sending = Set(session.outstandingFileTransfers.map { $0.file.fileURL.lastPathComponent })
-            for file in files where !sending.contains(file.lastPathComponent) {
+            for file in files where !sending.contains(file.lastPathComponent) && !sent.contains(file.lastPathComponent) {
                 session.transferFile(file, metadata: ["name": file.lastPathComponent])
             }
         } catch {
@@ -75,7 +116,7 @@ final class RecordingSync: NSObject, ObservableObject, WCSessionDelegate {
     /// phone confirmed storing are ever removed.
     private func removeOldRecordings() {
         let limit = Date(timeIntervalSinceNow: -30 * 24 * 60 * 60)
-        for file in (try? RecordingFiles.all()) ?? [] where delivered.contains(file.lastPathComponent) {
+        for file in (try? RecordingFiles.pending()) ?? [] where delivered.contains(file.lastPathComponent) {
             if let made = try? file.resourceValues(forKeys: [.creationDateKey]).creationDate, made < limit {
                 try? FileManager.default.removeItem(at: file)
             }
@@ -103,13 +144,14 @@ final class RecordingSync: NSObject, ObservableObject, WCSessionDelegate {
     }
 
     func session(_ session: WCSession, didFinish fileTransfer: WCSessionFileTransfer, error: Error?) {
-        if let error {
-            DispatchQueue.main.async { self.error = error.localizedDescription }
+        let name = fileTransfer.file.fileURL.lastPathComponent
+        DispatchQueue.main.async {
+            if let error { self.error = error.localizedDescription } else { self.sent.insert(name) }
         }
     }
 
     func sessionCompanionAppInstalledDidChange(_ session: WCSession) {
-        DispatchQueue.main.async { self.sendPending() }
+        DispatchQueue.main.async { self.sendPending(retry: true) }
     }
 
     #else
@@ -126,11 +168,9 @@ final class RecordingSync: NSObject, ObservableObject, WCSessionDelegate {
     func sessionDidDeactivate(_ session: WCSession) { session.activate() }
 
     func session(_ session: WCSession, didReceive file: WCSessionFile) {
-        guard let name = file.metadata?["name"] as? String,
-              let id = UUID(uuidString: String(name.dropLast(4))),
-              name == id.uuidString + ".csv" else { return }
+        guard let name = file.metadata?["name"] as? String, RecordingFiles.accepts(name) else { return }
         do {
-            let destination = RecordingFiles.url(id)
+            let destination = URL.documentsDirectory.appendingPathComponent(name)
             // WatchConnectivity removes its temporary file as soon as this callback returns.
             if !FileManager.default.fileExists(atPath: destination.path) {
                 try FileManager.default.moveItem(at: file.fileURL, to: destination)

@@ -4,7 +4,7 @@ import Foundation
 /// Unconfirmed guesses are never stored, so mistakes cannot reinforce themselves.
 struct PersonalMemory: Codable, Equatable {
     static let limit = 6
-    static let radius: Float = 1.3
+    static let radius: Float = 0.8          // one person's sets of an exercise are about 0.2 apart
     static let strength = 10.0
     static let repeatBonus = 1.0
     private(set) var examples: [String: [[Float]]] = [:]
@@ -50,7 +50,7 @@ struct PersonalMemory: Codable, Equatable {
         for (name, sets) in examples {
             guard let d = distance(features, sets), d < Double(Self.radius) else { continue }
             // A name the network never saw starts from a small prior.
-            log[name] = (log[name] ?? -6) + Self.strength * (Double(Self.radius) - d)
+            log[name] = (log[name] ?? -2) + Self.strength * (Double(Self.radius) - d)
         }
         if let previous, let value = log[previous] { log[previous] = value + Self.repeatBonus }
         let best = log.values.max()!

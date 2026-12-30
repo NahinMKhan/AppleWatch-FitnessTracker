@@ -32,6 +32,9 @@ final class LiveWorkout: ObservableObject {
     @Published private(set) var restStart: Date?
     @Published private(set) var startedAt: Date?
     @Published private(set) var endedAt: Date?
+    /// Set while no motion arrives. The screen must say so instead of showing a rest timer.
+    @Published private(set) var blindSince: Date?
+    @Published private(set) var rightWrist = false
     @Published private(set) var saving = false
     @Published private(set) var log = SetLog()
     @Published private(set) var health: HealthSession?
@@ -43,6 +46,10 @@ final class LiveWorkout: ObservableObject {
     private var stream: MotionStream?
     private var restAlert: Task<Void, Never>?
     private var watchdog: Task<Void, Never>?
+    private var sentry: Task<Void, Never>?
+    private var diary: WorkoutDiary?
+    private var archive: ArchiveWriter?
+    private var closing: Task<Void, Never>?
     private var includeHeartRate = false
     private var stopping: Task<Void, Never>?
     private var attempt = UUID()
@@ -119,6 +126,7 @@ final class LiveWorkout: ObservableObject {
             message = "The exercise model is missing. Use Data Collection."
             return false
         }
+        rightWrist = WKInterfaceDevice.current().wristLocation == .right
         recorder.memory = recorder.memory.matching(net.id)
         stream = MotionStream(WorkoutEngine(net: net, frame: .current, memory: recorder.memory), names: net.names)
         return true
@@ -130,7 +138,10 @@ final class LiveWorkout: ObservableObject {
             guard let self, let run, self.health === run else { return }
             switch event {
             case .running:
+                self.diary?.event("session running")
                 self.beginMotion(resuming: false)
+            case .noted(let what):
+                self.diary?.event(what)
             case .ended:
                 // Another app took over the workout. Keep every set found so far.
                 if self.phase == .running {
@@ -165,6 +176,8 @@ final class LiveWorkout: ObservableObject {
         source.stop()
         restAlert?.cancel()
         watchdog?.cancel()
+        sentry?.cancel()
+        blindSince = nil
         Alerts.shared.clear()
         stream = nil
         live = .init()
@@ -183,13 +196,26 @@ final class LiveWorkout: ObservableObject {
             log = SetLog()
             recorder.newWorkout(for: recorder.workout.participant)
         }
-        source.start({ [weak self] sample in
+        let files = RecordingFiles.beginWorkout()
+        let device = WKInterfaceDevice.current()
+        diary = WorkoutDiary(files.diary)
+        archive = ArchiveWriter(url: files.motion, header: .init(
+            workout: recorder.workout.id, person: recorder.workout.participant, start: Date(),
+            uptime: ProcessInfo.processInfo.systemUptime, rightWrist: device.wristLocation == .right,
+            crownLeft: device.crownOrientation == .left, model: recorder.memory.model ?? ""))
+        diary?.event("motion starts", session: health?.state)
+        source.start({ [weak self, archive] sample in
+            archive?.add(sample)
             guard let (live, done) = stream.add(sample) else { return }
             Task { @MainActor in self?.update(live, done) }
         }, failed: { [weak self] reason in
-            Task { @MainActor in self?.message = reason }
+            Task { @MainActor in
+                self?.diary?.event("motion error: " + reason)
+                if self?.blindSince == nil { self?.message = reason }     // later ones are on the screen already
+            }
         })
         watchForQuiet()
+        watchMotion()
     }
 
     private func update(_ new: WorkoutEngine.Live, _ done: DetectedSet?) {
@@ -217,7 +243,7 @@ final class LiveWorkout: ObservableObject {
         Alerts.shared.stillLifting()
         if set.needsCheck {
             Taps.check.play()
-            Alerts.shared.ask(about: set)
+            Alerts.shared.ask(about: set, names: suggestions(for: set))
         } else {
             Taps.logged.play()
         }
@@ -243,7 +269,10 @@ final class LiveWorkout: ObservableObject {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(30))
                 guard !Task.isCancelled, let self, self.phase == .running else { return }
-                guard let last = self.log.sets.last?.end ?? self.startedAt, self.live.start == nil else { asked = false; continue }
+                // Without motion, a set that was under way never closes. It went quiet when motion stopped.
+                let cut = self.live.start == nil ? nil : self.blindSince
+                guard self.live.start == nil || cut != nil,
+                      let last = cut ?? self.log.sets.last?.end ?? self.startedAt else { asked = false; continue }
                 let quiet = -last.timeIntervalSinceNow / 60
                 if quiet < Self.quietMinutes { asked = false }
                 if quiet >= Self.quietMinutes && !asked {
@@ -252,7 +281,7 @@ final class LiveWorkout: ObservableObject {
                     Taps.check.play()
                 }
                 if quiet >= 2 * Self.quietMinutes {
-                    self.end(at: self.log.sets.last?.end)
+                    self.end(at: cut ?? self.log.sets.last?.end)
                     // Ending cancels this task, so save in another.
                     Task {
                         await self.save()
@@ -262,6 +291,60 @@ final class LiveWorkout: ObservableObject {
                 }
             }
         }
+    }
+
+    /// Core Motion can go silent without an error, for example after the watch left the wrist.
+    private func watchMotion() {
+        sentry = Task { [weak self] in
+            var watch = MotionWatch(), tick = MotionSource.now, minute = tick
+            watch.woke(at: tick + 10)        // the first time, the system asks for permission
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled, let self, self.phase == .running else { return }
+                let now = MotionSource.now, state = self.health?.state
+                if now - tick > 5 {
+                    self.diary?.event("asleep for \(Int(now - tick)) s", session: state)
+                    watch.woke(at: now)
+                }
+                tick = now
+                switch watch.check(now: now, fresh: self.source.fresh, paused: self.health?.paused == true) {
+                case .none: break
+                case .resumeSession:
+                    self.diary?.event("no motion, resuming", session: state)
+                    self.health?.resume()
+                case .restartMotion:
+                    self.diary?.event("no motion, restart \(watch.tries)", session: state)
+                    self.source.restart()
+                }
+                if watch.blind != (self.blindSince != nil) {
+                    self.blindSince = watch.blind ? Date(timeIntervalSinceNow: self.source.fresh - now) : nil
+                    self.diary?.event(watch.blind ? "blind" : "motion is back", session: state)
+                    if watch.blind { Taps.lost.play(); Alerts.shared.blind() } else { Alerts.shared.seeing() }
+                }
+                if now - minute >= 60 {
+                    self.diary?.minute(self.source.takeHealth(), seconds: now - minute, most: self.stream?.takeMost(), session: state)
+                    minute = now
+                }
+            }
+        }
+    }
+
+    /// Finishes the whole workout's motion and diary. They go to the phone once it is saved.
+    private func closeFiles() {
+        diary?.minute(source.takeHealth(), seconds: 0, most: stream?.takeMost(), session: health?.state)
+        diary?.event("ended with \(log.sets.count) sets")
+        diary = nil
+        let archive = archive
+        self.archive = nil
+        closing = Task { await archive?.close() }
+    }
+
+    /// The watch is on the other arm than its settings say.
+    func switchWrist() {
+        rightWrist.toggle()
+        diary?.event("switched to the \(rightWrist ? "right" : "left") wrist")
+        stream?.switchWrist()
+        live.otherWrist = false
     }
 
     // MARK: Corrections
@@ -283,6 +366,25 @@ final class LiveWorkout: ObservableObject {
         }
         if id == log.sets.last?.id { stream?.previous = name }
         Alerts.shared.answered(id)
+    }
+
+    /// Other likely names, best first. Exercises from earlier workouts come up sooner.
+    func suggestions(for set: LoggedSet) -> [String] { set.alternatives(known: recorder.done) }
+
+    /// Exercises from earlier workouts, most frequent first.
+    var familiar: [String] { recorder.done.sorted { ($0.value, $1.key) > ($1.value, $0.key) }.map(\.key) }
+
+    func setRepsLeft(_ left: String?, for id: UUID) {
+        log.setRepsLeft(left, for: id)
+        store(id)
+    }
+
+    /// One arm at a time. Remembered for the exercise, because most people always do it the same way.
+    var eachSide: Set<String> { recorder.eachSide }
+    func isEachSide(_ set: LoggedSet) -> Bool { eachSide.contains(set.exercise) }
+    func toggleEachSide(_ set: LoggedSet) {
+        objectWillChange.send()
+        recorder.eachSide.formSymmetricDifference([set.exercise])
     }
 
     func confirm(_ id: UUID) { if let set = log[id] { rename(id, to: set.exercise) } }
@@ -324,6 +426,7 @@ final class LiveWorkout: ObservableObject {
         phase = .summary
         endedAt = date ?? Date()
         if let last = stream?.finish() { add(last) }
+        closeFiles()
         stopSensing()
         let run = health, end = endedAt!
         stopping = Task { await run?.stop(at: end) }
@@ -335,6 +438,7 @@ final class LiveWorkout: ObservableObject {
         saving = true
         defer { saving = false }
         await stopping?.value
+        let names = Set(log.sets.filter { !$0.needsCheck }.map(\.exercise))     // never from unanswered guesses
         do {
             for set in log.sets {
                 let recording = recorder.recording(for: set, heartRate: includeHeartRate)
@@ -354,6 +458,9 @@ final class LiveWorkout: ObservableObject {
                     message = "Your sets are saved, but Apple Health didn't accept the workout."
                 }
             }
+            recorder.remember(done: names)
+            await closing?.value
+            RecordingFiles.finishWorkouts()
             close()
             RecordingSync.shared.sendPending()
         } catch {
@@ -363,8 +470,14 @@ final class LiveWorkout: ObservableObject {
 
     func discard() {
         log.sets.forEach { Drafts.remove($0.id) }
-        let run = health, stopped = stopping
-        Task { await stopped?.value; run?.discard() }
+        // A new workout may start before these are gone.
+        let run = health, stopped = stopping, writing = closing, files = RecordingFiles.workouts()
+        Task {
+            await stopped?.value
+            run?.discard()
+            await writing?.value
+            files.forEach { try? FileManager.default.removeItem(at: $0) }
+        }
         close()
     }
 
@@ -431,4 +544,6 @@ private final class MotionStream: @unchecked Sendable {
     }
 
     func finish() -> DetectedSet? { lock.withLock { engine.finish() } }
+    func takeMost() -> (active: Float, peak: Float) { lock.withLock { engine.takeMost() } }
+    func switchWrist() { lock.withLock { engine.switchWrist() } }
 }
