@@ -57,7 +57,7 @@ private struct WorkoutCard: View {
                     }
                     .font(.subheadline.weight(.semibold)).foregroundStyle(.orange)
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("\(workout.unchecked) names to check")
+                    .accessibilityLabel(workout.unchecked == 1 ? "1 name to check" : "\(workout.unchecked) names to check")
                 }
             }
             Text("\(workout.start, format: .dateTime.hour().minute()) · \(workout.summary)").font(.subheadline).foregroundStyle(.secondary)
@@ -189,7 +189,7 @@ private struct SetEditor: View {
                         if !weight.isEmpty { Text(set.unit).foregroundStyle(.secondary) }
                     }
                 } footer: {
-                    Text("Turn on Each side for one arm or leg at a time. Your watch learns from the names you fix.")
+                    Text("Each side is for one arm at a time, and counts the reps twice. Your watch learns from the names you fix.")
                 }
                 .listRowBackground(Style.surface)
                 Section {

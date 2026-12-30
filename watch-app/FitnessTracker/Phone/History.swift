@@ -12,7 +12,7 @@ struct SetEntry: Codable, Identifiable, Equatable {
     var start: Date
     var end: Date
     var note = ""
-    var eachSide: Bool?             // one arm or leg at a time, so the work counts twice
+    var eachSide: Bool?             // one arm at a time, so the work counts twice
     var checked = true              // false while the name is the watch's guess
     var edited = false
 
@@ -64,7 +64,11 @@ extension SetEntry {
     /// The recording with this entry's corrections, so exports match what the app shows.
     func corrected(csv: String) -> String {
         guard edited else { return csv }
-        let lines = csv.split(separator: "\n", omittingEmptySubsequences: false)
+        var lines = csv.split(separator: "\n", omittingEmptySubsequences: false)
+        // Older recordings have no place for it.
+        if eachSide == true, let first = lines.first, !first.contains(",each_side") {
+            lines = lines.enumerated().map { i, line in line.isEmpty ? line : line + (i == 0 ? ",each_side" : ",") }
+        }
         guard let header = lines.first?.split(separator: ",") else { return csv }
         let new = ["label": exercise, "completed_reps": reps.map(String.init) ?? "", "weight": weight.map { "\($0)" } ?? "",
                    "unit": weight == nil ? "" : unit, "label_confirmed": checked ? "1" : "0",

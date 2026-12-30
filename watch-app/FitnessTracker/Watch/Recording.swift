@@ -70,7 +70,7 @@ struct Recording: Codable {
     var suggestedExercise: String?
     var labelConfirmed: Bool? // False when an automatic name was never checked
     var nameSure: Bool?             // the watch was confident, even if nobody checked
-    var eachSide: Bool?             // the other arm or leg did the same
+    var eachSide: Bool?             // the other arm did the same
     var slowdown: Int?              // percent the last repetitions were slower
     var autoCurlCount: Int? // Legacy drafts
     var estimatedReps: [String: Int]?

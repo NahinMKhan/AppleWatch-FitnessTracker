@@ -58,18 +58,20 @@ name, reps or weight. The strong taps differ, so you don't need to look:
 | One | Set logged |
 | Two | Set logged with a best guess. Tap ✓ or the right name, on screen or in the notification |
 | Three | Rest is over |
+| Four | Tracking stopped. Look at the watch |
 
 An unanswered guess stays in your workout with a **?**. You can settle it in the
 summary or later on the iPhone. Every name you pick, confirm or correct teaches the
 watch how you perform that exercise. Names you leave alone never do.
 
 - **Weight** can't be sensed, so the watch reuses your last weight for each lift.
-- **Each side** is for one arm or leg at a time. Turn it on once per exercise. The reps are
-  shown as "10 a side" and count twice in the totals.
+- **Each side** is for one arm at a time, when the other arm does the same reps. Turn it on
+  once per exercise. The reps are shown as "10 a side" and count twice in the totals. Leave
+  it off for lunges and other leg work, where the watch already counts both legs.
 - **Reps left?** notes how many more you could have done. The watch can't measure that. It
   does tell you when your last reps were clearly slower, which often means you were close.
-- **Other wrist?** If you lend the watch to someone who wears it on the other arm, tap the
-  orange hint when it appears.
+- **Other wrist?** If you lend the watch to someone who wears it on the other arm, swipe right
+  and tap **Left wrist** to change it. An orange hint reminds you after a few minutes.
 - **Not tracking** means the motion sensors stopped. The app keeps restarting them.
 - **Leg press** and other lifts that keep the wrist still are added with **Add a set**.
 - **Heavy sets** of two or three reps are usually logged. Singles usually have to be added.
@@ -179,7 +181,7 @@ files and drafts retain their original units.
 | `recording_mode`, `suggested_exercise` | auto, collection or manual, and original model suggestion, if any. A manual set was added by hand and has one row without motion. The label column holds the user-accepted exercise. Older files omit these fields. |
 | `label_confirmed` | 1 if the person chose the name, 0 if an automatic name was never checked, blank in Data Collection |
 | `name_sure` | 1 if the watch was confident in an automatic name, 0 if it was guessing |
-| `each_side` | 1 if the other arm or leg did the same number of reps, blank in Data Collection |
+| `each_side` | 1 if the other arm did the same number of reps, blank in Data Collection |
 | `last_reps_slower_percent` | How much longer the last two reps took than the early ones, blank when it isn't clear |
 | `completed_reps`, `reported_rir`, `stop_reason` | Set-level labels. Treat 5+ as a lower bound and unknown as missing |
 | `uptime_s`, `elapsed_s` | Core Motion timestamp and seconds since set start |

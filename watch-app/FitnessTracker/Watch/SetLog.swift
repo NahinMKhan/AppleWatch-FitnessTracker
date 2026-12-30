@@ -37,8 +37,8 @@ struct LoggedSet: Identifiable, Codable {
 
     /// What there is to say about effort, or nil.
     var effort: String? {
-        let left = repsLeft.map { $0 == "0" ? "To failure" : $0 == "1" ? "1 rep left" : "\($0) reps left" }
-        let parts = [left, slowdown.map { "Last reps \($0)% slower" }].compactMap { $0 }
+        let left = repsLeft.map { $0 == "0" ? "To failure" : "\($0) left" }
+        let parts = [left, slowdown.map { "slowed \($0)%" }].compactMap { $0 }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 }
@@ -129,7 +129,7 @@ struct SetLog {
         sets[i].reps = min(500, max(0, reps))
     }
 
-    mutating func setRepsLeft(_ left: String, for id: UUID) {
+    mutating func setRepsLeft(_ left: String?, for id: UUID) {
         guard let i = sets.firstIndex(where: { $0.id == id }) else { return }
         sets[i].repsLeft = left
     }

@@ -40,6 +40,12 @@ single.eachSide = true; single.review.rir = "2"; single.slowdown = 29
 let sided = SetEntry(csv: single.csv(pulses: []))!
 precondition(sided.volume == 400 && sided.repsText == "10 reps each side" && sided.note == "2 reps left · Last reps 29% slower")
 precondition(entry.volume == 300 && entry.repsText == "10 reps" && entry.note.isEmpty)
+// Turned on for a recording from before the column existed, it still reaches the export.
+let bench = recording("Bench Press", 100, 5, at: base, workout: monday).csv(pulses: []).split(separator: "\n", omittingEmptySubsequences: false)
+let oldFile = bench.map { line in line.isEmpty ? "" : line.split(separator: ",", omittingEmptySubsequences: false).dropLast(2).joined(separator: ",") }.joined(separator: "\n")
+var oldEntry = SetEntry(csv: oldFile)!
+oldEntry.eachSide = true; oldEntry.edited = true
+precondition(SetEntry(csv: oldEntry.corrected(csv: oldFile))!.volume == 1000 && SetEntry(csv: oldFile)!.volume == 500)
 // Rest and walking are not sets.
 var walk = Recording(workout: monday, exercise: "Walking", load: nil, includeHeartRate: false)
 walk.samples = curl.samples

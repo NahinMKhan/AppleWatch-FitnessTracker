@@ -2,9 +2,10 @@ import UserNotifications
 import WatchKit
 
 /// Strong taps that can be told apart without looking: one when a set is
-/// logged, two when its name needs checking, three when rest is over.
+/// logged, two when its name needs checking, three when rest is over, four
+/// when tracking stopped.
 enum Taps: Int {
-    case logged = 1, check, restOver
+    case logged = 1, check, restOver, lost
 
     @MainActor func play() {
         Task {

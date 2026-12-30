@@ -9,8 +9,7 @@ final class MotionSource: @unchecked Sendable {
     private var run = 0                      // samples from an older start are ignored
     private var health = MotionHealth()
     private var freshAt = MotionSource.now
-    private var last: Sample?
-    private var same = 0
+    private var pulse = Pulsing()
     private var handler: Handler?
     private var failed: (@Sendable (String) -> Void)?
 
@@ -36,20 +35,14 @@ final class MotionSource: @unchecked Sendable {
             guard id == run else { return nil }
             health.samples += 1
             guard s.uptime.isFinite, s.values.allSatisfy(\.isFinite) else { health.bad += 1; return nil }
-            if let last {
-                if s.uptime > last.uptime { health.longestGap = max(health.longestGap, s.uptime - last.uptime) }
-                same = s.uptime <= last.uptime || s.values == last.values ? same + 1 : 0
-            }
-            last = s
-            if same > 0 { health.repeated += 1 }
-            if same < MotionWatch.frozen { freshAt = Self.now }
+            if pulse.alive(s, &health) { freshAt = Self.now }
             return self.handler
         }
         handler?(s)
     }
 
     private func nextRun() -> Int {
-        lock.withLock { run += 1; last = nil; same = 0; return run }
+        lock.withLock { run += 1; pulse = Pulsing(); return run }
     }
 
     #if targetEnvironment(simulator)

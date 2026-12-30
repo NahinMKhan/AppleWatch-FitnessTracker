@@ -29,6 +29,23 @@ struct MotionWatch {
     mutating func woke(at now: Double) { next = max(next, now + Self.patience) }
 }
 
+/// Whether a stream of samples is alive. A new one has to prove it with a changing value,
+/// so restarting a frozen sensor does not look like a cure.
+struct Pulsing {
+    private var last: Sample?
+    private var same = MotionWatch.frozen
+
+    mutating func alive(_ s: Sample, _ health: inout MotionHealth) -> Bool {
+        if let last {
+            health.longestGap = max(health.longestGap, s.uptime - last.uptime)
+            same = s.uptime <= last.uptime || s.values == last.values ? same + 1 : 0
+            if same > 0 { health.repeated += 1 }
+        }
+        last = s
+        return same < MotionWatch.frozen
+    }
+}
+
 /// What the sensors delivered, for the workout's diary.
 struct MotionHealth: Codable {
     var samples = 0, bad = 0, repeated = 0

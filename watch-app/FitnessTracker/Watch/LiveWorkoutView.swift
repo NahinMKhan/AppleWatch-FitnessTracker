@@ -47,7 +47,8 @@ struct LiveWorkoutView: View {
         VStack(spacing: 6) {
             Image(systemName: "figure.strengthtraining.traditional").font(.largeTitle).foregroundStyle(.green)
             Text("Start lifting").font(.system(.title3, design: .rounded, weight: .bold))
-            Text(workout.live.sensing ? "Looks like a set…" : "Sets and reps are tracked for you. Swipe right for controls.")
+            Text(workout.live.sensing ? "Looks like a set…" : workout.live.otherWrist ? "Did the watch change wrists?"
+                 : "Sets and reps are tracked for you. Swipe right for controls.")
                 .font(.caption).foregroundStyle(workout.live.sensing ? .green : .secondary).multilineTextAlignment(.center)
             WristHint(workout: workout)
         }
@@ -64,7 +65,7 @@ private struct BlindView: View {
             Image(systemName: "exclamationmark.triangle.fill").font(.title2).foregroundStyle(.orange)
             Text("Not tracking").font(.system(.title3, design: .rounded, weight: .bold))
             Text(since, style: .timer).font(.headline).monospacedDigit()
-            Text("The motion sensors stopped. Restarting them… If this stays, end the workout and restart the watch.")
+            Text("Restarting the sensors. If this stays, restart the watch.")
                 .font(.caption2).foregroundStyle(.secondary).multilineTextAlignment(.center)
         }
         .padding(.horizontal, 8)
@@ -78,10 +79,11 @@ private struct WristHint: View {
     var body: some View {
         if workout.live.otherWrist {
             Button { workout.switchWrist() } label: {
-                Label("On the other wrist? Tap", systemImage: "arrow.left.arrow.right")
+                Label("Other wrist?", systemImage: "arrow.left.arrow.right")
                     .foregroundStyle(.orange).recorderControl()
             }
             .buttonStyle(.plain)
+            .accessibilityHint("Tells the app that the watch changed wrists")
         }
     }
 }
@@ -145,6 +147,12 @@ private struct ControlsView: View {
                 }
                 .buttonStyle(.plain)
                 Text("For leg press and other lifts that keep your wrist still.")
+                    .font(.caption2).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                Button { workout.switchWrist() } label: {
+                    Label(workout.rightWrist ? "Right wrist" : "Left wrist", systemImage: "arrow.left.arrow.right").recorderControl()
+                }
+                .buttonStyle(.plain)
+                Text("Tap if someone wears the watch on the other wrist.")
                     .font(.caption2).foregroundStyle(.secondary).multilineTextAlignment(.center)
             }
             .padding(.horizontal, 8)
@@ -281,7 +289,8 @@ private struct SetFields: View {
                     Text("Each side").recorderControl(selected: workout.isEachSide(set))
                 }
                 .accessibilityAddTraits(workout.isEachSide(set) ? .isSelected : [])
-                .accessibilityHint("One arm or leg at a time")
+                .accessibilityHint("One arm at a time, so the reps count twice")
+                .disabled(set.needsCheck)       // it is saved for the exercise, so settle the name first
                 Button { edit = .left } label: { Text(set.repsLeft.map { "\($0) left" } ?? "Reps left?").recorderControl() }
                     .accessibilityHint("How many more you could have done")
             }
@@ -302,8 +311,8 @@ private struct SetFields: View {
                     edit = nil
                 }
             case .left:
-                CrownChoice(title: "Reps left", options: ["0", "1", "2", "3", "4", "5+"], current: set.repsLeft ?? "2") {
-                    workout.setRepsLeft($0, for: set.id)
+                CrownChoice(title: "Reps left", options: ["Not set", "0", "1", "2", "3", "4", "5+"], current: set.repsLeft ?? "Not set") {
+                    workout.setRepsLeft($0 == "Not set" ? nil : $0, for: set.id)
                     edit = nil
                 }
             case .weight:

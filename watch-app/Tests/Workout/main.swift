@@ -139,6 +139,22 @@ var sleeper = MotionWatch()
 sleeper.woke(at: 100)
 precondition(sleeper.check(now: 100, fresh: 10, paused: false) == .none && sleeper.check(now: 103, fresh: 10, paused: false) == .restartMotion)
 
+// A stream that repeats one value stays dead however often it is restarted, and a healthy one is left alone.
+func simulate(frozenFrom: Double) -> (restarts: Int, blind: Int) {
+    var watch = MotionWatch(), pulse = Pulsing(), health = MotionHealth(), fresh = 0.0, restarts = 0, blind = 0
+    for i in 0..<(600 * 50) {
+        let t = Double(i) / 50
+        if pulse.alive(Sample(uptime: t, values: [min(t, frozenFrom)]), &health) { fresh = t }
+        guard i % 50 == 0 else { continue }
+        if watch.check(now: t, fresh: fresh, paused: false) == .restartMotion { restarts += 1; pulse = Pulsing() }
+        if watch.blind { blind += 1 }
+    }
+    return (restarts, blind)
+}
+precondition(simulate(frozenFrom: 600) == (0, 0))
+let frozen = simulate(frozenFrom: 60)
+precondition(frozen.restarts < 30 && frozen.blind > 520, "\(frozen)")
+
 // A whole workout survives its file, and a crash loses only the last block.
 let header = MotionArchive.Header(workout: UUID(), person: UUID(), start: Date(timeIntervalSince1970: 5), uptime: 7, rightWrist: true, crownLeft: false, model: "m")
 let motion = (0..<1200).map { i in Sample(uptime: 7 + Double(i) * 0.0201, values: (0..<13).map { sin(Double(i) / 9 + Double($0)) }) }
@@ -238,9 +254,9 @@ precondition(paced([3, 3, 3, 3.2, 4, 4.4]).slowdown == 40 && paced([3, 3, 3, 3, 
 precondition(paced([3, 3, 3, 3, 3, 9]).slowdown == nil && paced([3, 5, 5]).slowdown == nil && paced([3, 3, 3, 3, 5, 2.9]).slowdown == nil)
 var tired = SetLog([paced([3, 3, 3, 3.2, 4, 4.4])])
 tired.setRepsLeft("1", for: tired.sets[0].id)
-precondition(tired.sets[0].effort == "1 rep left · Last reps 40% slower")
+precondition(tired.sets[0].effort == "1 left · slowed 40%")
 tired.setReps(8, for: tired.sets[0].id)
-precondition(tired.sets[0].effort == "1 rep left")
+precondition(tired.sets[0].effort == "1 left")
 _ = tired.setLoad(Load(weight: 10), for: tired.sets[0].id)
 precondition(tired.total(eachSide: []) == (8, 80) && tired.total(eachSide: ["Exercise"]) == (16, 160))
 print("Set log checks passed")

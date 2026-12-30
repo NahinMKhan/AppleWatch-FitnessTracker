@@ -72,10 +72,20 @@ private struct WholeWorkout: Identifiable {
         let extras = ((try? RecordingFiles.pending()) ?? []).filter { $0.pathExtension != "csv" }
         return Dictionary(grouping: extras) { $0.deletingPathExtension() }.map { name, files in
             let facts = files.compactMap { try? $0.resourceValues(forKeys: [.creationDateKey, .fileSizeKey]) }
-            return WholeWorkout(id: name, files: files, date: facts.compactMap(\.creationDate).min() ?? .distantPast,
+            return WholeWorkout(id: name, files: files, date: start(files) ?? facts.compactMap(\.creationDate).min() ?? .distantPast,
                                 bytes: facts.reduce(0) { $0 + Int64($1.fileSize ?? 0) })
         }
         .sorted { $0.date > $1.date }
+    }
+
+    /// The diary's first line has the time the workout began. The file's own date is when it arrived.
+    private static func start(_ files: [URL]) -> Date? {
+        struct Line: Decodable { let time: Date }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        guard let diary = files.first(where: { $0.pathExtension == "diary" }), let text = try? Data(contentsOf: diary),
+              let first = text.split(separator: 10).first else { return nil }
+        return try? decoder.decode(Line.self, from: first).time
     }
 }
 

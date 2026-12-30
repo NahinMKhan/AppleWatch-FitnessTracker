@@ -37,9 +37,13 @@ enum RecordingFiles {
         return (unfinished.appendingPathComponent(name + ".motion"), unfinished.appendingPathComponent(name + ".diary"))
     }
 
-    static func finishWorkouts(keepingMotion: Bool = true) {
-        for file in (try? FileManager.default.contentsOfDirectory(at: unfinished, includingPropertiesForKeys: nil)) ?? [] {
-            guard keepingMotion || file.pathExtension != "motion" else { try? FileManager.default.removeItem(at: file); continue }
+    /// Files of the workout that just ended, and of any that crashed.
+    static func workouts() -> [URL] {
+        (try? FileManager.default.contentsOfDirectory(at: unfinished, includingPropertiesForKeys: nil)) ?? []
+    }
+
+    static func finishWorkouts() {
+        for file in workouts() {
             let place = URL.documentsDirectory.appendingPathComponent(file.lastPathComponent)
             try? FileManager.default.moveItem(at: file, to: place)
             excludeFromBackup(place)
@@ -78,12 +82,14 @@ final class RecordingSync: NSObject, ObservableObject, WCSessionDelegate {
 
     #if os(watchOS)
     @Published private(set) var pendingCount = 0
+    private var sent: Set<String> = []       // an older phone app never confirms the newer kinds of files
     private var delivered = Set(UserDefaults.standard.stringArray(forKey: "delivered") ?? [])
 
     // Keep originals until and after the phone confirms durable storage.
     func sendPending(resendAll: Bool = false) {
         do {
             if resendAll {
+                sent.removeAll()
                 delivered.removeAll()
                 UserDefaults.standard.removeObject(forKey: "delivered")
             }
@@ -98,7 +104,7 @@ final class RecordingSync: NSObject, ObservableObject, WCSessionDelegate {
             }
             error = nil
             let sending = Set(session.outstandingFileTransfers.map { $0.file.fileURL.lastPathComponent })
-            for file in files where !sending.contains(file.lastPathComponent) {
+            for file in files where !sending.contains(file.lastPathComponent) && !sent.contains(file.lastPathComponent) {
                 session.transferFile(file, metadata: ["name": file.lastPathComponent])
             }
         } catch {
@@ -138,8 +144,9 @@ final class RecordingSync: NSObject, ObservableObject, WCSessionDelegate {
     }
 
     func session(_ session: WCSession, didFinish fileTransfer: WCSessionFileTransfer, error: Error?) {
-        if let error {
-            DispatchQueue.main.async { self.error = error.localizedDescription }
+        let name = fileTransfer.file.fileURL.lastPathComponent
+        DispatchQueue.main.async {
+            if let error { self.error = error.localizedDescription } else { self.sent.insert(name) }
         }
     }
 
