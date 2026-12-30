@@ -67,7 +67,7 @@ The strong taps differ, so you don't need to look:
 | Taps | Meaning |
 | --- | --- |
 | One | Set logged |
-| Two | Set logged with a best guess. If the green name that fades in and out is right, tap it. Otherwise tap another one |
+| Two | Set logged with a best guess. If the name on the green button is right, tap it. Otherwise tap another one |
 | Three | Rest is over |
 | Four | Tracking stopped. Look at the watch |
 

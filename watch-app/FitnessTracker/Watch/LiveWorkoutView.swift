@@ -354,7 +354,6 @@ private struct SetFields: View {
                     Label(set.exercise, systemImage: "checkmark")
                     Text("Tap to confirm").font(.caption2)
                 }
-                .fading()
                 .recorderControl(selected: true, fill: .green)
             }
             .accessibilityLabel("Yes, \(set.exercise)")
@@ -552,28 +551,7 @@ private struct SummaryView: View {
 
 private extension View {
     /// Pinching twice answers without touching the screen, on watches that support it.
-    /// Slowly fades out and in, to say that this is waiting for a tap.
-    func fading() -> some View { modifier(Fading()) }
-
     @ViewBuilder func doubleTap() -> some View {
         if #available(watchOS 11, *) { handGestureShortcut(.primaryAction) } else { self }
-    }
-}
-
-private struct Fading: ViewModifier {
-    @Environment(\.accessibilityReduceMotion) private var still
-    @Environment(\.isLuminanceReduced) private var wristDown
-    @State private var faint = false
-
-    func body(content: Content) -> some View {
-        content
-            .opacity(faint && !wristDown ? 0.35 : 1)
-            .onAppear {
-                guard !still else { return }
-                // Stops after about 20 seconds, so an ignored question costs no battery.
-                withAnimation(.easeInOut(duration: 1).repeatCount(21, autoreverses: true)) { faint = true } completion: {
-                    withAnimation { faint = false }
-                }
-            }
     }
 }
