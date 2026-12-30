@@ -75,6 +75,15 @@ func after(_ size: Float, seconds: Double, active: Float) -> (events: [OtherArm.
 let help = after(0.2, seconds: 24, active: 0.4)
 precondition(help.events == [.started, .stopped] && abs(help.end - 300) < 50 && help.repeats, "\(help)")
 precondition(after(0, seconds: 24, active: 0).events.isEmpty && after(1, seconds: 24, active: 1).events.isEmpty && !after(1, seconds: 24, active: 1).repeats)
+// A set can close minutes after its last repetition, when that motion is no longer stored.
+do {
+    var arm = OtherArm()
+    let reps = (0..<10).map { 10 + 15 * $0 }
+    for i in 0..<150 { _ = arm.add(output(1, 0, lift: sin(2 * .pi * Float(i) / 15))) }
+    let shape = arm.shape(reps)
+    for i in 150..<2000 { _ = arm.add(output(0.4, 0, lift: sin(Float(i) / 40))) }
+    precondition(arm.begin(reps) == nil && !arm.working && !arm.repeats(shape, reps.map { $0 + 151 }))
+}
 /// Frames counted as repetitions, for an arm that moves once every `cycle` frames.
 func counted(_ peaks: [(frame: Int, height: Float)], cycle: Int? = nil) -> [Int] {
     var track = Track(), rhythm = Rhythm(), rest = peaks[...]
@@ -248,6 +257,12 @@ precondition(sure.sure && !sure.needsCheck && sure.title == "Squats" && sure.rep
 let unsure = found([("Lat Rows", 0.5), ("Other", 0.3), ("Lat Pulldowns", 0.1), ("Dips", 0.05), ("Squats", 0.05)], at: 100)
 precondition(unsure.title == "Lat Rows?" && unsure.alternatives() == ["Lat Pulldowns", "Dips"])
 precondition(unsure.alternatives(known: ["Squats": 2]) == ["Squats", "Lat Pulldowns"])
+// Whatever a wrong tap replaced comes first, so one more tap takes it back.
+var slip = SetLog([unsure])
+slip.rename(unsure.id, to: "Pull Ups", earlier: nil); slip.rename(unsure.id, to: "Lat Pulldowns", earlier: nil)
+precondition(slip.sets[0].alternatives() == ["Pull Ups", "Lat Rows"])
+slip.rename(unsure.id, to: "Pull Ups", earlier: nil)
+precondition(slip.sets[0].alternatives() == ["Lat Pulldowns", "Lat Rows"])
 let unnamed = found([("Other", 0.9), ("Dips", 0.1)], at: 200)
 precondition(unnamed.exercise == "Dips" && unnamed.needsCheck)
 precondition(found([], at: 0).exercise == "Exercise")
@@ -258,6 +273,7 @@ today.rename(unsure.id, to: "Squats", earlier: Load(weight: 95))
 precondition(today.number(of: today[unsure.id]!) == 2 && today[unsure.id]!.load == Load(weight: 135) && today.unchecked == 1)
 today.rename(unsure.id, to: "Chest Flies", earlier: nil)
 precondition(today[unsure.id]!.load == Load(weight: 135)) // a confirmed set keeps a weight it already had
+precondition(today.loads == ["Squats": Load(weight: 135), "Chest Flies": Load(weight: 135)]) // the open "Dips?" is left out
 let second = found([("Chest Flies", 0.9)], at: 300)
 today.add(second, earlier: nil)
 precondition(today[second.id]!.load == Load(weight: 135))
