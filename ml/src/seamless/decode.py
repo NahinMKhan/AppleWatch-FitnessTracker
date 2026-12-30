@@ -1,6 +1,7 @@
 """Online decoder. SetTracker.swift is a line-by-line port of Tracker.
 
-It consumes one network frame (0.16 s) at a time and never looks ahead.
+It consumes one network frame (0.16 s) and the mean motion of that frame at a
+time and never looks ahead.
 """
 from dataclasses import dataclass, field
 import numpy as np
@@ -8,6 +9,7 @@ from frames import NAMES
 
 HOP = 4 / 25
 PERIODS = 3.5 * (60 / 3.5) ** (np.arange(18) / 17)    # 0.56 to 9.6 s per repetition
+MOVE = np.array([.3] * 3 + [1.5] * 3)                  # g and rad/s: the usual size of a movement
 
 
 @dataclass
@@ -15,84 +17,97 @@ class Config:
     on: float = 0.8          # smoothed set probability that opens a set
     off: float = 0.35
     smooth: float = 0.12
-    back: float = 5.0        # seconds of repetitions recovered when a set opens
-    floor: float = 0.2       # smallest peak worth considering as a repetition
-    bias: float = 1.0        # evidence added to each peak
+    back: float = 5.0        # seconds a set starts before it opens
+    far: float = 20.0        # seconds before a set opens in which its repetitions may lie
+    floor: float = 0.1       # smallest peak worth considering as a repetition
+    bias: float = 0.7        # evidence added to each peak
     steady: float = 5.0      # penalty for an uneven tempo
-    even: float = 0.8        # every other peak below this share is a half repetition
-    skip: float = 1.5        # a gap this many times the usual one may hide a missed peak
+    alike: float = 2.0       # evidence for two cycles in a row that move the same way
+    level: float = 0.5       # share of the set's usual height that moves the bar for a peak
+    usual: float = 0.5       # log odds of the usual peak at which the bar does not move
+    reach: int = 70          # frames; the longest gap between two repetitions
+    points: int = 12         # samples taken along a cycle
     open_reps: int = 4       # a set must contain this many repetitions
     quiet: float = 5.0       # seconds without evidence before closing
     evidence: float = 0.5
-    few: int = 2             # a heavy set may be this short if every repetition is clear
-    clear: float = 0.7       # smallest peak in such a set
+    few: int = 2             # a heavy set may be this short if it is convincing
+    clear: float = 0.7       # smallest peak that makes such a set convincing
+    chain: float = 5.0       # or the total evidence of its repetitions
+    long: float = 8.0        # or this many seconds of exercise
     again: float = 0.5       # smallest peak when it repeats the previous exercise
     sure: float = 0.6        # probability its name needs
     other: int = NAMES.index('Other')
 
 
-def halves(frames, heights, skip):
-    """Split steady peaks into the higher and the lower of two alternating kinds.
-
-    The network sometimes misses a peak, which leaves a long gap. The same kind
-    may follow itself only across such a gap, so one miss does not swap the two
-    for the rest of the set. Returns positions of each kind.
-    """
-    gap = np.diff(frames)
-    long = gap >= skip * np.median(gap)
-    high, low, back = heights[0], -heights[0], []
-    for v, far in zip(heights[1:], long):
-        stay_high, stay_low = far and high > low, far and low > high
-        back.append((stay_high, stay_low))
-        high, low = (high if stay_high else low) + v, (low if stay_low else high) - v
-    kind = [high >= low]                         # True is the higher kind
-    for stay_high, stay_low in reversed(back):
-        stay = stay_high if kind[-1] else stay_low
-        kind.append(kind[-1] if stay else not kind[-1])
-    kind = kind[::-1]
-    return [i for i, k in enumerate(kind) if k], [i for i, k in enumerate(kind) if not k]
+def cycle(motion, a, b, points):
+    """The motion from frame a to frame b, minus its mean, at evenly spaced points."""
+    x = np.clip(np.linspace(a, b, points), 0, len(motion) - 1)
+    j = np.minimum(x.astype(int), len(motion) - 2)
+    y = motion[j] + (x - j)[:, None] * (motion[j + 1] - motion[j])
+    return y - y.mean(0)
 
 
-def rhythm(frames, values, c):
-    """Choose the peaks that form the most convincing steady set.
+def similar(motion, gap, points):
+    """Correlation of the last gap frames of motion with the equally long stretch before them."""
+    b = len(motion) - 1
+    x, y = cycle(motion, b - 2 * gap, b - gap, points), cycle(motion, b - gap, b, points)
+    return float((x * y).sum() / np.sqrt((x * x).sum() * (y * y).sum() + 1e-6))
+
+
+class Rhythm:
+    """The peaks of one set, and which of them are repetitions.
 
     A weak peak that falls on the beat is kept, and a strong one between beats
-    or during setup is dropped. Returns indices into frames.
+    or during setup is dropped. Lifting and lowering often both give a peak, but
+    they move in opposite directions, so they do not follow each other well.
     """
-    if not len(frames):
-        return []
-    f, v = np.asarray(frames, float), np.asarray(values, float)
-    gain = np.log(v / (1 - v + 1e-4)) + c.bias
-    best, pick = -1e9, []
-    for period in PERIODS:
-        total, back = gain.copy(), np.full(len(f), -1)
-        for b in range(1, len(f)):
-            link = total[:b] - c.steady * np.log((f[b] - f[:b]) / period) ** 2
-            a = int(link.argmax())
-            if link[a] > 0:
-                total[b], back[b] = link[a] + gain[b], a
-        b = int(total.argmax())
-        if total[b] > best:
-            best, pick = total[b], [b]
-            while back[pick[-1]] >= 0:
-                pick.append(int(back[pick[-1]]))
-    pick = pick[::-1]
-    # Many movements produce a second, lower peak halfway. It shows as
-    # alternation, which real repetitions do not have.
-    if len(pick) >= 6:
-        a, b = halves(f[pick], v[pick], c.skip)
-        a, b = [pick[i] for i in a], [pick[i] for i in b]
-        height = np.median(v[a])
-        if b and np.median(v[b]) < c.even * height and np.mean(v[b] < height) >= .8:
-            return a
-    return pick
+
+    def __init__(self, c):
+        self.c, self.frames, self.heights, self.odds, self.links = c, [], [], [], []
+
+    def add(self, frame, height, motion):
+        """motion: smoothed frames up to and including this peak."""
+        c, height = self.c, float(height)
+        self.links.append([(a, c.alike * similar(motion, frame - f, c.points), np.log(frame - f))
+                           for a, f in enumerate(self.frames) if frame - f <= c.reach])
+        self.frames.append(frame)
+        self.heights.append(height)
+        self.odds.append(np.log(height / (1 - height + 1e-4)))
+
+    def steadiest(self, bias):
+        """The chain of peaks with the most evidence, and that evidence."""
+        best, pick = -1e9, []
+        for period in np.log(PERIODS):
+            total, back = [o + bias for o in self.odds], [-1] * len(self.odds)
+            for b, links in enumerate(self.links):
+                most = 0.0
+                for a, extra, gap in links:
+                    value = total[a] + extra - self.c.steady * (gap - period) ** 2
+                    if value > most:
+                        most, back[b] = value, a
+                total[b] += most
+            b = int(np.argmax(total))
+            if total[b] > best:
+                best, pick = total[b], [b]
+                while back[pick[-1]] >= 0:
+                    pick.append(back[pick[-1]])
+        return pick[::-1], best
+
+    def pick(self):
+        """Positions of the repetitions, and how convincing they are."""
+        if not self.frames:
+            return [], 0.0
+        first, score = self.steadiest(self.c.bias)
+        # In a set of high peaks a low one is less likely to be a repetition, and the other way round.
+        usual = float(np.median([self.odds[i] for i in first]))
+        return self.steadiest(self.c.bias - self.c.level * (usual - self.c.usual))[0], score
 
 
 @dataclass
 class Set:
     start: int
+    rhythm: Rhythm
     end: int = 0
-    peaks: list = field(default_factory=list)    # (frame, height)
     reps: list = field(default_factory=list)
     score: np.ndarray = None
     weight: float = 0.0
@@ -106,7 +121,9 @@ class Tracker:
         self.before, self.newest = 0.0, 0.0
         self.classes, self.live = classes, live    # live=False counts once, when a set closes
         self.last = -10 ** 9
+        self.earliest = 0       # first frame after the last set
         self.previous = -1      # name of the last set
+        self.raw, self.motion = [], []
 
     def peak(self, p):
         """Height of the previous frame if it was a local maximum, else 0."""
@@ -114,27 +131,42 @@ class Tracker:
         self.before, self.newest = self.newest, p
         return top
 
-    def add(self, active, kind, rep):
-        """active, rep: probabilities. kind: log-probabilities over names."""
+    def move(self, motion):
+        """Mean of three frames, which is complete for the previous frame."""
+        self.raw = (self.raw or [motion]) + [motion]
+        if len(self.raw) > 2:
+            self.motion.append(sum(self.raw) / 3 / MOVE)
+            self.raw = self.raw[1:]
+
+    def extend(self, s, frame, height):
+        # A cycle and the one before it reach at most this far back.
+        first = max(0, frame - 2 * self.c.reach)
+        s.rhythm.add(frame, height, np.array(self.motion[first:frame + 1]))
+
+    def add(self, active, kind, rep, motion):
+        """active, rep: probabilities. kind: log-probabilities over names. motion: mean of the frame's input."""
         c = self.c
         self.t += 1
         self.p += c.smooth * (active - self.p)
+        self.move(np.asarray(motion, float))
         top = self.peak(rep)
         s = self.current
         if s is None and self.p >= c.on:
             # The smoothed probability crosses late, so the first repetitions
             # have often been seen already.
-            s = self.current = Set(max(0, self.t - round(c.back / HOP)), score=np.zeros(self.classes))
-            s.peaks = [r for r in self.recent if r[0] >= s.start]
+            s = self.current = Set(max(0, self.t - round(c.back / HOP)), Rhythm(c), score=np.zeros(self.classes))
+            for frame, height in self.recent:
+                if frame >= max(self.earliest, self.t - round(c.far / HOP)):
+                    self.extend(s, frame, height)
             self.last = self.t
         if s is None:
             if top:
-                self.recent = (self.recent + [(self.t - 1, top)])[-12:]
+                self.recent = [r for r in self.recent if r[0] >= self.t - round(c.far / HOP)] + [(self.t - 1, top)]
             return
         if top:
-            s.peaks.append((self.t - 1, top))
-            if self.live or (s.confirmed < 0 and len(s.peaks) >= c.open_reps):
-                s.reps = [s.peaks[i][0] for i in rhythm(*zip(*s.peaks), c)]
+            self.extend(s, self.t - 1, top)
+            if self.live or s.confirmed < 0:
+                s.reps = [s.rhythm.frames[i] for i in s.rhythm.pick()[0]]
         if active > c.evidence:
             s.score = s.score + active * kind
             s.weight += active
@@ -147,34 +179,40 @@ class Tracker:
 
     def close(self):
         s, self.current, self.recent = self.current, None, []
-        if not s or not s.peaks:
+        if not s or not s.rhythm.frames:
             return
-        pick = [s.peaks[i] for i in rhythm(*zip(*s.peaks), self.c)]
-        if s.confirmed < 0 and self.short(s, pick):
+        pick, evidence = s.rhythm.pick()
+        s.reps = [s.rhythm.frames[i] for i in pick]
+        if len(s.reps) > 1:                     # the first repetition began about one repetition earlier
+            s.start = min(s.start, max(self.earliest, 2 * s.reps[0] - s.reps[1]))
+        self.earliest = self.last + 1
+        if s.confirmed < 0 and self.short(s, min(s.rhythm.heights[i] for i in pick), evidence):
             s.confirmed = self.t
         if s.confirmed >= 0:
-            s.reps = [f for f, _ in pick]
             s.end = self.last
             self.previous = int(s.score.argmax())
             self.sets.append(s)
 
-    def short(self, s, pick):
+    def short(self, s, lowest, evidence):
         """Whether a set that ended early was a heavy one rather than a stray movement."""
         c, name = self.c, int(s.score.argmax())
-        if len(pick) < c.few or not s.weight or name == c.other:
+        if len(s.reps) < c.few or not s.weight or name == c.other:
             return False
-        lowest = min(v for _, v in pick)
-        if name == self.previous:
-            return lowest >= c.again
+        if name == self.previous and lowest >= c.again:
+            return True
         q = s.score / s.weight
-        return lowest >= c.clear and np.exp(q[name] - np.logaddexp.reduce(q)) >= c.sure
+        return bool(np.exp(q[name] - np.logaddexp.reduce(q)) >= c.sure
+                    and (lowest >= c.clear or evidence >= c.chain or s.weight * HOP >= c.long))
 
 
-def count(rep, c=Config()):
+def count(rep, motion, c=Config()):
     """Repetitions in a set whose limits are already known."""
-    t, peaks = Tracker(c), []
-    for i, p in enumerate([*rep, 0.0]):
+    t = Tracker(c)
+    s = Set(0, Rhythm(c))
+    for p, m in zip([*rep, 0.0], [*motion, motion[-1]]):
+        t.t += 1
+        t.move(np.asarray(m, float))
         top = t.peak(p)
         if top:
-            peaks.append((i - 1, top))
-    return len(rhythm(*zip(*peaks), c)) if peaks else 0
+            t.extend(s, t.t - 1, top)
+    return len(s.rhythm.pick()[0])

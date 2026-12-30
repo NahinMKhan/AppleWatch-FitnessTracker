@@ -70,6 +70,8 @@ struct Recording: Codable {
     var suggestedExercise: String?
     var labelConfirmed: Bool? // False when an automatic name was never checked
     var nameSure: Bool?             // the watch was confident, even if nobody checked
+    var eachSide: Bool?             // the other arm or leg did the same
+    var slowdown: Int?              // percent the last repetitions were slower
     var autoCurlCount: Int? // Legacy drafts
     var estimatedReps: [String: Int]?
 
@@ -116,11 +118,12 @@ struct Recording: Codable {
             review.reps.map(String.init) ?? "", review.rir ?? "", review.reason?.rawValue ?? ""
         ]
         let metadata = fields.joined(separator: ",")
-        var output = "label,participant_id,session_id,set_id,start_utc,end_utc,end_trigger,set_number,rest_s,weight,unit,completed_reps,reported_rir,stop_reason,uptime_s,elapsed_s,ax_g,ay_g,az_g,gx_rad_s,gy_rad_s,gz_rad_s,gravity_x_g,gravity_y_g,gravity_z_g,qx,qy,qz,qw,heart_rate_bpm,heart_rate_elapsed_s,recording_mode,suggested_exercise,label_confirmed,name_sure\n"
+        var output = "label,participant_id,session_id,set_id,start_utc,end_utc,end_trigger,set_number,rest_s,weight,unit,completed_reps,reported_rir,stop_reason,uptime_s,elapsed_s,ax_g,ay_g,az_g,gx_rad_s,gy_rad_s,gz_rad_s,gravity_x_g,gravity_y_g,gravity_z_g,qx,qy,qz,qw,heart_rate_bpm,heart_rate_elapsed_s,recording_mode,suggested_exercise,label_confirmed,name_sure,each_side,last_reps_slower_percent\n"
         let mode = addedByHand == true ? "manual" : isAuto ? "auto" : "collection"
         let suggestion = suggestedExercise ?? ""
         let checked = labelConfirmed.map { $0 ? "1" : "0" } ?? ""
         let sure = nameSure.map { $0 ? "1" : "0" } ?? ""
+        let more = "\(eachSide.map { $0 ? "1" : "0" } ?? ""),\(slowdown.map(String.init) ?? "")"
         var pulseIndex = 0
         // A set added by hand still needs one row to carry its details.
         let rows = samples.isEmpty && addedByHand == true
@@ -136,7 +139,7 @@ struct Recording: Codable {
                 let pulse = pulses[pulseIndex - 1]
                 heart = "\(pulse.bpm),\(pulse.date.timeIntervalSince(start))"
             }
-            output += "\(metadata),\(sample.uptime),\(elapsed),\(motion),\(heart),\(mode),\(suggestion),\(checked),\(sure)\n"
+            output += "\(metadata),\(sample.uptime),\(elapsed),\(motion),\(heart),\(mode),\(suggestion),\(checked),\(sure),\(more)\n"
         }
         return output
     }

@@ -1,7 +1,6 @@
 import SwiftUI
 import WatchConnectivity
 import WatchKit
-import Combine
 
 /// Picks a workout back up if the app was closed in the middle of one.
 final class WatchDelegate: NSObject, WKApplicationDelegate {
@@ -22,10 +21,11 @@ struct FitnessWatchApp: App {
             SetView()
         }
         .backgroundTask(.watchConnectivity) {
-            // Allow the delegate to finish processing delivery receipts before suspension.
-            let session = WCSession.default
-            for await pending in session.publisher(for: \.hasContentPending).values {
-                if !pending { break }
+            // Give the delegate time to handle receipts. watchOS kills the app, and any
+            // workout with it, when this takes 15 seconds, so never wait for the last one.
+            let start = Date()
+            while WCSession.default.hasContentPending, -start.timeIntervalSinceNow < 5, !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(200))
             }
         }
     }

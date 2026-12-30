@@ -34,6 +34,12 @@ precondition(SetEntry(csv: certain.csv(pulses: []))!.checked)
 let leg = recording("Leg Press", 270, 12, at: base.addingTimeInterval(600), workout: monday, byHand: true)
 precondition(SetEntry(csv: leg.csv(pulses: []))!.volume == 270 * 12)
 precondition(leg.csv(pulses: []).contains(",manual,"))
+// One side at a time counts double, and effort becomes a note.
+var single = recording("Lateral Raise", 20, 10, at: base, workout: monday)
+single.eachSide = true; single.review.rir = "2"; single.slowdown = 29
+let sided = SetEntry(csv: single.csv(pulses: []))!
+precondition(sided.volume == 400 && sided.repsText == "10 reps each side" && sided.note == "2 reps left · Last reps 29% slower")
+precondition(entry.volume == 300 && entry.repsText == "10 reps" && entry.note.isEmpty)
 // Rest and walking are not sets.
 var walk = Recording(workout: monday, exercise: "Walking", load: nil, includeHeartRate: false)
 walk.samples = curl.samples

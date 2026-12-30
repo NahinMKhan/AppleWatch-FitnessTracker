@@ -37,8 +37,8 @@ final class Alerts: NSObject {
 
     func authorize() async { _ = try? await center.requestAuthorization(options: [.alert, .sound]) }
 
-    func ask(about set: LoggedSet) {
-        let names = [set.exercise] + set.alternatives
+    func ask(about set: LoggedSet, names others: [String]) {
+        let names = [set.exercise] + others
         let actions = names.map { UNNotificationAction(identifier: "name:" + $0, title: $0) }
         let category = "set-" + set.id.uuidString
         center.setNotificationCategories([ending, UNNotificationCategory(identifier: category, actions: actions, intentIdentifiers: [])])
@@ -62,9 +62,19 @@ final class Alerts: NSObject {
         center.add(UNNotificationRequest(identifier: Self.end, content: content, trigger: nil))
     }
 
+    func blind() {
+        let content = UNMutableNotificationContent()
+        content.title = "Not tracking"
+        content.body = "The motion sensors stopped. The app keeps trying to restart them."
+        content.sound = .default
+        center.add(UNNotificationRequest(identifier: "blind", content: content, trigger: nil))
+    }
+
+    func seeing() { center.removeDeliveredNotifications(withIdentifiers: ["blind"]) }
+
     func clear() {
         asked = nil
-        center.removeDeliveredNotifications(withIdentifiers: ["check", Self.end])
+        center.removeDeliveredNotifications(withIdentifiers: ["check", Self.end, "blind"])
     }
 
     /// The question stays until it is answered, even when more sets follow.

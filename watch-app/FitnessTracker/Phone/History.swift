@@ -12,6 +12,7 @@ struct SetEntry: Codable, Identifiable, Equatable {
     var start: Date
     var end: Date
     var note = ""
+    var eachSide: Bool?             // one arm or leg at a time, so the work counts twice
     var checked = true              // false while the name is the watch's guess
     var edited = false
 
@@ -24,7 +25,12 @@ struct SetEntry: Codable, Identifiable, Equatable {
         return weight == 0 ? "Bodyweight" : "\(weight.formatted()) \(unit)"
     }
 
-    var volume: Double { (pounds ?? 0) * Double(reps ?? 0) }
+    var repsText: String {
+        guard let reps else { return "No reps" }
+        return (reps == 1 ? "1 rep" : "\(reps) reps") + (eachSide == true ? " each side" : "")
+    }
+
+    var volume: Double { (pounds ?? 0) * Double(reps ?? 0) * (eachSide == true ? 2 : 1) }
 }
 
 extension SetEntry {
@@ -46,9 +52,13 @@ extension SetEntry {
                   unit: f["unit"].flatMap { $0.isEmpty ? nil : $0 } ?? "lb", start: start,
                   end: f["end_utc"].flatMap(format.date(from:)) ?? start, checked: f["label_confirmed"] != "0" || f["name_sure"] == "1")
         var notes: [String] = []
-        if let rir = f["reported_rir"], !rir.isEmpty { notes.append("RIR \(rir)") }
+        if let left = f["reported_rir"], !left.isEmpty {
+            notes.append(left == "0" ? "To failure" : left == "1" ? "1 rep left" : left == "Unsure" ? "Reps left unsure" : "\(left) reps left")
+        }
+        if let slower = f["last_reps_slower_percent"], !slower.isEmpty { notes.append("Last reps \(slower)% slower") }
         if let end = f["end_trigger"], !["manual", "auto", ""].contains(end) { notes.append("Interrupted") }
         note = notes.joined(separator: " · ")
+        if f["each_side"] == "1" { eachSide = true }
     }
 
     /// The recording with this entry's corrections, so exports match what the app shows.
@@ -57,7 +67,8 @@ extension SetEntry {
         let lines = csv.split(separator: "\n", omittingEmptySubsequences: false)
         guard let header = lines.first?.split(separator: ",") else { return csv }
         let new = ["label": exercise, "completed_reps": reps.map(String.init) ?? "", "weight": weight.map { "\($0)" } ?? "",
-                   "unit": weight == nil ? "" : unit, "label_confirmed": checked ? "1" : "0"]
+                   "unit": weight == nil ? "" : unit, "label_confirmed": checked ? "1" : "0",
+                   "each_side": eachSide == true ? "1" : "0"]
         let columns = header.enumerated().compactMap { i, name in new[String(name)].map { (i, $0) } }
         return ([lines[0]] + lines.dropFirst().map { line in
             var cells = line.split(separator: ",", omittingEmptySubsequences: false)

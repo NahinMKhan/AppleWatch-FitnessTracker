@@ -14,9 +14,9 @@ CACHE = []
 def score(c):
     exact = near = total = found = truth = false = names = 0
     hours = 0
-    for source, act, k, rep, lab, sets in CACHE:
+    for source, act, k, rep, move, lab, sets in CACHE:
         t = Tracker(c, k.shape[1], live=False)
-        for f in zip(act, k, rep):
+        for f in zip(act, k, rep, move):
             t.add(*f)
         t.close()
         used = set()
@@ -67,7 +67,7 @@ if __name__ == '__main__':
     best = Config()
     with ProcessPoolExecutor(8, initializer=init, initargs=(rows,)) as pool:
         for grid in [dict(on=(.6, .8, .9), off=(.2, .35, .5), smooth=(.06, .12, .2)),
-                     dict(bias=(.5, 1, 1.5), steady=(3, 5, 8), floor=(.07, .12, .2)),
+                     dict(bias=(.5, .7, 1), steady=(3, 5, 8), alike=(1, 2, 3)),
                      dict(quiet=(4, 5, 6.5), open_reps=(3, 4), back=(3.5, 5, 7))]:
             options = [replace(best, **dict(zip(grid, v))) for v in itertools.product(*grid.values())]
             results = list(pool.map(score, options))

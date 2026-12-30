@@ -26,7 +26,8 @@ def load(path):
 def infer(net, x):
     n = len(x) // 4 * 4
     a, k, r = net(torch.from_numpy(x[:n].T.copy())[None])
-    return torch.sigmoid(a)[0].numpy(), torch.log_softmax(k, 1)[0].T.numpy(), torch.sigmoid(r)[0].numpy()
+    motion = x[:n].reshape(-1, 4, 6).mean(1)
+    return torch.sigmoid(a)[0].numpy(), torch.log_softmax(k, 1)[0].T.numpy(), torch.sigmoid(r)[0].numpy(), motion
 
 
 def watch_csv(path):
@@ -50,9 +51,9 @@ def main():
     if a.watch:
         print('Real watch sets (never trained on)')
         for name, (kind, reps) in WATCH.items():
-            act, k, r = infer(net, watch_csv(a.watch / f'{name}.csv'))
+            act, k, r, m = infer(net, watch_csv(a.watch / f'{name}.csv'))
             t = Tracker(c, len(NAMES))
-            for f in zip(act, k, r):
+            for f in zip(act, k, r, m):
                 t.add(*f)
             t.close()
             got = [(NAMES[s.score.argmax()], len(s.reps)) for s in t.sets]
@@ -63,7 +64,7 @@ def main():
     delay = []
     ends = pickle.load(open(a.reps, 'rb'))
     for r in data:
-        act, k, rep = infer(net, r['x'])
+        act, k, rep, move = infer(net, r['x'])
         for b, (i, j, kind, reps, raw) in enumerate(r['sets']):
             one = ends.get((r['source'], r['person'], r['side'], r['name'], b))
             reps = one[2] if one and reps > 0 else reps   # alternating sets: this wrist only
@@ -77,10 +78,10 @@ def main():
                     wrong[NAMES[kind], NAMES[top[0]]] += 1
             if reps > 0:
                 # The peak for the last repetition may land just after the label.
-                counts[r['source'], NAMES[kind]].append(count(rep[i4:j4 + 7], c) - reps)
+                counts[r['source'], NAMES[kind]].append(count(rep[i4:j4 + 7], move[i4:j4 + 7], c) - reps)
         if r['source'] in ('recofit', 'mmfit', 'myogym', 'wisdm'):
             t = Tracker(c, len(NAMES))
-            for f in zip(act, k, rep):
+            for f in zip(act, k, rep, move):
                 t.add(*f)
             t.close()
             q = seg[r['source']]

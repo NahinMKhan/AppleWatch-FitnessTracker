@@ -19,10 +19,15 @@ uses only past motion. The network has about 1.1 million weights and ships as
 `MotionNet.bin`. No raw recordings are included in the app.
 
 A set opens when the network is confident that exercise is under way, and is kept
-after four reps. A set that ends after two or three is kept only if every rep is clear
-and the name is likely, or if it repeats the previous exercise. Reps from the previous five seconds are recovered. Counting
-picks the peaks that form the steadiest sequence, so a weak rep on the beat counts
-and a bump between reps doesn't. Five quiet seconds close the set.
+after four reps. A set that ends after two or three is kept only if its name is likely and
+its reps are clear, form a convincing rhythm or took eight seconds, or if it repeats the
+previous exercise. Reps from the previous 20 seconds are recovered. Five quiet seconds close
+the set.
+
+Counting picks the peaks that form the steadiest sequence, so a weak rep on the beat counts
+and a bump between reps doesn't. Two peaks in a row also need similar motion before them.
+Lifting and lowering move in opposite directions, so a slow rep with a peak for each half
+is still one rep.
 
 The name comes from evidence averaged over the set, the last exercise and up to six
 confirmed sets per exercise. Below 80% the watch logs its best guess and asks.
@@ -34,17 +39,18 @@ when a set began or what it was. "Named" uses its first guess.
 
 | Source | Sets | Found | Named | Reps exact | Reps within one |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| BigThree100, Apple Watch barbell lifts | 228 | 100% | 99% | 53% | 96% |
-| MM-Fit, whole workouts | 278 | 100% | 97% | 74% | 93% |
-| RecoFit, whole gym sessions | 290 | 97% | 90% | 64% | 88% |
-| MyoGym, 30 gym exercises | 61 | 100% | 84% | 51% | 83% |
-| CrossFit | 61 | 98% | 98% | 2% | 72% |
-| uLift, barbell and dumbbell sessions | 306 | 98% | 95% | 74% | 92% |
+| BigThree100, Apple Watch barbell lifts | 228 | 100% | 99% | 54% | 98% |
+| MM-Fit, whole workouts | 278 | 100% | 97% | 76% | 97% |
+| RecoFit, whole gym sessions | 290 | 98% | 92% | 67% | 90% |
+| MyoGym, 30 gym exercises | 61 | 100% | 85% | 53% | 83% |
+| CrossFit | 61 | 98% | 98% | 2% | 70% |
+| uLift, barbell and dumbbell sessions | 306 | 99% | 96% | 76% | 94% |
 
-- False sets: 15 in 31.2 hours of rest, walking and daily activities.
-- Heavy sets: with real sets cut short after the given number of reps, the watch logged
-  about 60% of triples, 40% of doubles and almost no singles. These are simulated.
-- A set appears on screen a median 8.5 seconds after it starts.
+- False sets: 42 in 34 hours of rest, walking and daily activities, about one an hour. Some
+  come from exercise that the datasets don't label.
+- Heavy sets: with 534 real sets cut to the first or last few reps, the watch logged 89% of
+  triples, 60% of doubles and 4% of singles. These are simulated.
+- A set appears on screen a median 9 seconds after it starts.
 - When a name is shown instead of a question, it is right 97 to 100% of the time in
   these sources. That happens for 79 to 100% of sets, depending on the source.
 - Exercises and grips missing from training are much harder. On 148 sets from one
@@ -139,13 +145,13 @@ swiftc $W/{Recording,ExerciseLibrary}.swift watch-app/Tests/main.swift -o /tmp/u
 swiftc $A/Exercises.swift $A/Phone/History.swift $W/Recording.swift \
   watch-app/Tests/History/main.swift -o /tmp/history-test
 /tmp/history-test
-swiftc -O $W/{Recording,MotionNet,SetTracker,PersonalMemory,WorkoutEngine,SetLog}.swift \
+swiftc -O $W/{Recording,MotionNet,SetTracker,PersonalMemory,WorkoutEngine,SetLog,MotionWatch,MotionArchive}.swift \
   $A/Exercises.swift watch-app/Tests/Workout/main.swift -o /tmp/workout-test
 /tmp/workout-test $W/MotionNet.bin path/to/set.csv
 ```
 
-The last command replays any exported CSV through the hands-free workout and
-prints what the watch would have logged.
+The last command replays any exported CSV or whole-workout `.motion` file through the
+hands-free workout and prints what the watch would have logged.
 
 ## Limitations
 
@@ -154,5 +160,5 @@ prints what the watch would have logged.
 - Exercises that keep the wrist still, such as leg press or planks, are not detected.
 - Counts are most often off by one at the first or last rep, where getting into
   position looks like a rep.
-- Heavy sets of two or three reps are often missed and singles nearly always. Add them by hand.
+- Heavy sets of two or three reps are sometimes missed and singles nearly always. Add them by hand.
 - Alternating arms count the reps of the wrist wearing the watch.

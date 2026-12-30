@@ -90,16 +90,16 @@ draft.suggestedExercise = "Lateral Raise"
 draft.samples = still
 precondition(draft.readyToSave)
 let rows = draft.csv(pulses: []).split(separator: "\n")
-precondition(rows[1].hasPrefix("Shoulder Press,") && rows[1].hasSuffix(",auto,Lateral Raise,,"))
+precondition(rows[1].hasPrefix("Shoulder Press,") && rows[1].hasSuffix(",auto,Lateral Raise,,,,"))
 precondition(rows[0].split(separator: ",").count == rows[1].split(separator: ",", omittingEmptySubsequences: false).count)
 let restored = try JSONDecoder().decode(Recording.self, from: JSONEncoder().encode(draft))
 precondition(restored.readyToSave && restored.exercise == "Shoulder Press")
 let manual = Recording(workout: Workout(), exercise: "Bicep Curl", load: Load(), includeHeartRate: false)
 precondition(!manual.isAuto && !manual.readyToSave)
 draft.labelConfirmed = false
-precondition(draft.csv(pulses: []).split(separator: "\n")[1].hasSuffix(",auto,Lateral Raise,0,"))
+precondition(draft.csv(pulses: []).split(separator: "\n")[1].hasSuffix(",auto,Lateral Raise,0,,,"))
 draft.nameSure = true
-precondition(draft.csv(pulses: []).split(separator: "\n")[1].hasSuffix(",auto,Lateral Raise,0,1"))
+precondition(draft.csv(pulses: []).split(separator: "\n")[1].hasSuffix(",auto,Lateral Raise,0,1,,"))
 print("Draft recovery, label correction and export checks passed")
 
 // Custom exercises keep the counter that best fits confirmed counts.

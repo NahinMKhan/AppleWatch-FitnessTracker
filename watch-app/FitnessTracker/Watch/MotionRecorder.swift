@@ -22,7 +22,8 @@ final class MotionRecorder: NSObject, ObservableObject {
         }
     }
 
-    private let manager = CMMotionManager()
+    /// Apple allows one manager per app, so this one exists only while a set is recorded.
+    private var manager: CMMotionManager?
     private var active: Recording?
     private let draftURL = URL.applicationSupportDirectory.appendingPathComponent("pending.json")
     private var unreadableDraft = false
@@ -37,7 +38,18 @@ final class MotionRecorder: NSObject, ObservableObject {
         didSet { if memory != oldValue { defaults.set(try? JSONEncoder().encode(memory), forKey: memoryKey) } }
     }
 
+    /// Exercises done one side at a time, and how many workouts had each exercise.
+    @Published var eachSide: Set<String> = [] { didSet { defaults.set(Array(eachSide), forKey: "eachSide.\(workout.participant)") } }
+    @Published private(set) var done: [String: Int] = [:]
+
+    func remember(done names: Set<String>) {
+        for name in names { done[name, default: 0] += 1 }
+        defaults.set(done, forKey: "done.\(workout.participant)")
+    }
+
     private func loadLibrary() {
+        eachSide = Set(defaults.stringArray(forKey: "eachSide.\(workout.participant)") ?? [])
+        done = defaults.dictionary(forKey: "done.\(workout.participant)") as? [String: Int] ?? [:]
         library = defaults.data(forKey: profileKey).flatMap {
             try? JSONDecoder().decode(ExerciseLibrary.self, from: $0)
         } ?? ExerciseLibrary()
@@ -146,7 +158,7 @@ final class MotionRecorder: NSObject, ObservableObject {
             message = "Previous set is unavailable. Unlock the watch and reopen the app to retry."
             return
         }
-        guard manager.isDeviceMotionAvailable else {
+        guard CMMotionManager().isDeviceMotionAvailable else {
             message = "Motion is unavailable. Recording did not start."
             return
         }
@@ -197,6 +209,8 @@ final class MotionRecorder: NSObject, ObservableObject {
         capture = buffer
         let id = recording.id
         let origin = recording.startUptime
+        let manager = CMMotionManager()
+        self.manager = manager
         manager.deviceMotionUpdateInterval = 1.0 / 50
         manager.startDeviceMotionUpdates(to: sensorQueue) { @Sendable [weak self] motion, error in
             guard error == nil, let motion else {
@@ -230,7 +244,8 @@ final class MotionRecorder: NSObject, ObservableObject {
     func stop(trigger: String = "manual") {
         guard var recording = active else { return }
         recording.end = Date()
-        manager.stopDeviceMotionUpdates()
+        manager?.stopDeviceMotionUpdates()
+        manager = nil
         let snapshot = capture?.snapshot()
         recording.samples = snapshot?.samples ?? []
         liveReps = nil
@@ -336,6 +351,9 @@ final class MotionRecorder: NSObject, ObservableObject {
         result.labelConfirmed = set.confirmed
         result.nameSure = set.sure
         result.addedByHand = set.byHand
+        result.review.rir = set.repsLeft
+        result.eachSide = eachSide.contains(set.exercise)
+        result.slowdown = set.slowdown
         result.trigger = "auto"
         return result
     }
