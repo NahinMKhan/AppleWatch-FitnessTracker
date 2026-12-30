@@ -152,7 +152,7 @@ struct WorkoutView: View {
                 Section("iPhone sync") {
                     Text("\(sync.pendingCount) awaiting delivery")
                     if let error = sync.error { Text(error).font(.caption) }
-                    Button("Retry pending") { sync.sendPending() }
+                    Button("Retry pending") { sync.sendPending(retry: true) }
                     Button("Resend all") { sync.sendPending(resendAll: true) }
                 }
             }

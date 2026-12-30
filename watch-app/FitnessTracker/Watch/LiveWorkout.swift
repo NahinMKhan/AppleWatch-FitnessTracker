@@ -269,9 +269,10 @@ final class LiveWorkout: ObservableObject {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(30))
                 guard !Task.isCancelled, let self, self.phase == .running else { return }
-                // Without motion, a set that was under way never closes.
-                guard let last = self.log.sets.last?.end ?? self.startedAt,
-                      self.live.start == nil || self.blindSince != nil else { asked = false; continue }
+                // Without motion, a set that was under way never closes. It went quiet when motion stopped.
+                let cut = self.live.start == nil ? nil : self.blindSince
+                guard self.live.start == nil || cut != nil,
+                      let last = cut ?? self.log.sets.last?.end ?? self.startedAt else { asked = false; continue }
                 let quiet = -last.timeIntervalSinceNow / 60
                 if quiet < Self.quietMinutes { asked = false }
                 if quiet >= Self.quietMinutes && !asked {
@@ -280,7 +281,7 @@ final class LiveWorkout: ObservableObject {
                     Taps.check.play()
                 }
                 if quiet >= 2 * Self.quietMinutes {
-                    self.end(at: self.log.sets.last?.end)
+                    self.end(at: cut ?? self.log.sets.last?.end)
                     // Ending cancels this task, so save in another.
                     Task {
                         await self.save()

@@ -86,10 +86,10 @@ final class RecordingSync: NSObject, ObservableObject, WCSessionDelegate {
     private var delivered = Set(UserDefaults.standard.stringArray(forKey: "delivered") ?? [])
 
     // Keep originals until and after the phone confirms durable storage.
-    func sendPending(resendAll: Bool = false) {
+    func sendPending(retry: Bool = false, resendAll: Bool = false) {
         do {
+            if retry || resendAll { sent.removeAll() }
             if resendAll {
-                sent.removeAll()
                 delivered.removeAll()
                 UserDefaults.standard.removeObject(forKey: "delivered")
             }
@@ -151,7 +151,7 @@ final class RecordingSync: NSObject, ObservableObject, WCSessionDelegate {
     }
 
     func sessionCompanionAppInstalledDidChange(_ session: WCSession) {
-        DispatchQueue.main.async { self.sendPending() }
+        DispatchQueue.main.async { self.sendPending(retry: true) }
     }
 
     #else

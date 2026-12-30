@@ -47,7 +47,7 @@ struct LiveWorkoutView: View {
         VStack(spacing: 6) {
             Image(systemName: "figure.strengthtraining.traditional").font(.largeTitle).foregroundStyle(.green)
             Text("Start lifting").font(.system(.title3, design: .rounded, weight: .bold))
-            Text(workout.live.sensing ? "Looks like a set…" : workout.live.otherWrist ? "Did the watch change wrists?"
+            Text(workout.live.sensing ? "Looks like a set…" : workout.live.otherWrist ? "Worn on the other arm?"
                  : "Sets and reps are tracked for you. Swipe right for controls.")
                 .font(.caption).foregroundStyle(workout.live.sensing ? .green : .secondary).multilineTextAlignment(.center)
             WristHint(workout: workout)
