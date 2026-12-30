@@ -348,7 +348,7 @@ struct RepCounters {
     subscript(exercise: String?) -> Int? {
         switch exercise {
         case "Push Ups": return pushUps.count
-        case "Bicep Curl": return curls.reps
+        case "Bicep Curl", "Hammer Curl", "Reverse Curl": return curls.reps
         case "Lateral Raise": return raises.reps
         case "Overhead Tricep Extensions": return extensions.reps
         case "Shoulder Press": return presses.reps
@@ -361,7 +361,7 @@ struct RepCounters {
     }
 
     var estimates: [String: Int] {
-        var counts = ["Bicep Curl": curls.reps, "Lateral Raise": raises.reps,
+        var counts = ["Bicep Curl": curls.reps, "Hammer Curl": curls.reps, "Reverse Curl": curls.reps, "Lateral Raise": raises.reps,
          "Overhead Tricep Extensions": extensions.reps, "Shoulder Press": presses.reps]
         for name in Self.additional + Array(personal.keys) { counts[name] = self[name] }
         return counts

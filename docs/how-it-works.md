@@ -87,7 +87,8 @@ network itself changes only when it is retrained.
 ## What it finds hard
 
 - **Lifts that keep the wrist still**, such as leg press. Add these by hand.
-- **Exercises that feel alike at the wrist**, such as similar cable movements.
+- **Exercises that feel alike at the wrist**, such as cable crunches and pulldowns. For curls
+  the watch also uses gravity, which shows whether your palm or your thumb points up.
 - **Very heavy sets.** Two or three reps are sometimes missed, and singles nearly always.
 - **The end of a set.** Putting the weight back can look like one more rep.
 - **One arm or two.** The lifting arm does the same in both. The watch can only notice what

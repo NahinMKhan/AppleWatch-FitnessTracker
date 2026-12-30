@@ -97,8 +97,10 @@ watch how you perform that exercise. Names you leave alone never do.
 Under **…** you can turn on a light tap for every rep, or turn off **Save to Apple
 Health**. Heart rate recording for CSVs disables the taps for reps.
 
-The network knows 28 exercises. Chest press variants share one name, as do other
-grips and machines that move the wrist the same way. Exercises that keep the wrist
+The network knows 28 exercises. How your forearm is turned also tells hammer and reverse
+curls from bicep curls. Cable crunches feel like a pulldown to the watch, so tap the name
+once and it learns yours. Chest press variants share one name, as do other grips and
+machines that move the wrist the same way. Exercises that keep the wrist
 still, such as leg press, can't be detected.
 
 [Training, accuracy and limitations](ml/README.md)
@@ -145,7 +147,7 @@ and raw motion still transfer to the paired phone.
    last load per lift. Check it before every set.
 3. Tap **Start set**. With a new exercise the app prompts for weight
    first. Allow Motion and Workouts when prompted.
-   Wait for motion to start. For **Bicep Curl**, lower your watch arm to your side first.
+   Wait for motion to start. For curls, lower your watch arm to your side first.
    Curl up past horizontal, then lower fully. The count advances on the return.
    For lateral raises, start with your arm down and return it to your side.
    For overhead tricep extensions, start extended, bend and extend again.
