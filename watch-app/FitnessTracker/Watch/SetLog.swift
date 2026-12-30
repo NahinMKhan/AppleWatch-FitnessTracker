@@ -14,6 +14,7 @@ struct LoggedSet: Identifiable, Codable {
     var repsLeft: String?           // how many more the person thinks they had
     var loadTyped: Bool?            // the weight was set for this very set, not carried over
     var eachSide: Bool?             // one arm at a time; nil follows what is remembered for the exercise
+    var before: String?             // the name it had until the last change
 
     var needsCheck: Bool { !sure && !confirmed }
     var title: String { needsCheck ? exercise + "?" : exercise }
@@ -24,11 +25,12 @@ struct LoggedSet: Identifiable, Codable {
         return reps + lean
     }
 
-    /// Other likely names, best first. Ones this person has done before come up sooner.
+    /// The name before a change, then other likely names, best first. Ones this person has done come up sooner.
     func alternatives(known: [String: Int] = [:]) -> [String] {
-        let others = detected.guesses.filter { $0.name != "Other" && $0.name != exercise }
+        let old = [before].compactMap { $0 }.filter { $0 != exercise && $0 != "Exercise" }
+        let others = detected.guesses.filter { $0.name != "Other" && $0.name != exercise && !old.contains($0.name) }
         let ranked = others.map { ($0.name, $0.probability * (known[$0.name] == nil ? 1 : 3)) }
-        return ranked.sorted { ($0.1, $1.0) > ($1.1, $0.0) }.prefix(2).map(\.0)
+        return Array((old + ranked.sorted { ($0.1, $1.0) > ($1.1, $0.0) }.map(\.0)).prefix(2))
     }
 
     /// How much longer the last two repetitions took than the early ones, when it is clear.
@@ -117,6 +119,11 @@ struct SetLog {
             .mapValues { $0.map { PastSet(reps: $0.reps, pounds: $0.load?.pounds.weight) } }
     }
 
+    /// The last weight of each exercise, to start from next time. Unanswered guesses are left out.
+    var loads: [String: Load] {
+        sets.reduce(into: [:]) { if !$1.needsCheck, let load = $1.load { $0[$1.exercise] = load } }
+    }
+
     /// The weight used last in this workout, otherwise the one from an earlier workout.
     func load(for exercise: String, earlier: Load?) -> Load? {
         sets.last { $0.exercise == exercise && $0.load != nil }?.load ?? earlier
@@ -134,6 +141,7 @@ struct SetLog {
         if sets[i].exercise != name {
             // The old weight belonged to the wrong exercise, unless it was typed in for this set.
             let old = sets[i].load, typed = sets[i].loadTyped == true ? old : nil
+            sets[i].before = sets[i].exercise
             sets[i].exercise = name
             sets[i].load = nil
             sets[i].load = typed ?? load(for: name, earlier: earlier) ?? (sets[i].confirmed ? old : nil)

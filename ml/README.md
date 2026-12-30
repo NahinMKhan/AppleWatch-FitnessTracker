@@ -34,8 +34,9 @@ together. A narrow result is shown as a second possible count.
 
 The name comes from evidence averaged over the set, the last exercise and up to six
 confirmed sets per exercise. Below 80% the watch logs its best guess and asks. It also asks
-above that if the person never confirmed the name and another has at least 5%, if the set
-matches their confirmed ones poorly, or if two exercises they confirmed look alike.
+above that if another name has at least 5% and the person never confirmed the first one, or
+never confirmed the other and the set matches their own poorly. When the exercise changes, it
+also asks if two exercises they confirmed look alike.
 
 ## Accuracy
 
@@ -63,7 +64,7 @@ files stop on the last rep, so three seconds of a still arm were added to those.
   triples, 60% of doubles and 4% of singles. These are simulated.
 - A set appears on screen a median 9 seconds after it starts.
 - When a name is shown instead of a question, it is right 97 to 100% of the time in
-  these sources. That happens for 79 to 100% of sets, depending on the source.
+  these sources. That happens for 74 to 100% of sets, depending on the source.
 - Exercises and grips missing from training are much harder. On 148 sets from one
   unseen Apple Watch lifter doing cable and incline variants, an earlier network named
   55% and counted 73% within one. After learning from each corrected set, naming

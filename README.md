@@ -56,9 +56,11 @@ Nothing between start and end needs a tap. While resting you can correct a set:
 - **−** and **+** change the reps. An orange "or 9?" means the watch was torn between two
   counts, usually because the first or last movement may not have been a rep.
 - Under the name and weight are two other likely names, the likelier one first. Tap one to
-  switch, and tap the old name to switch back. Tap the name itself for the full list.
+  switch. The old name then comes first, so another tap switches back. Tap the name itself
+  for the full list.
 - **Last time** shows the reps and weight of the same set in your previous workout, while
-  resting for the next set and while lifting.
+  resting for the next set and while lifting. Sets still marked **?** when you saved, and
+  later changes on the iPhone, are not included.
 
 The strong taps differ, so you don't need to look:
 
@@ -69,8 +71,8 @@ The strong taps differ, so you don't need to look:
 | Three | Rest is over |
 | Four | Tracking stopped. Look at the watch |
 
-The same question isn't tapped twice in a row, because one answer settles both sets.
-An unanswered guess stays in your workout with a **?**. You can settle it in the
+The same question isn't tapped twice in a row, because one answer usually settles both
+sets. An unanswered guess stays in your workout with a **?**. You can settle it in the
 summary or later on the iPhone. Every name you pick, confirm or correct teaches the
 watch how you perform that exercise. Names you leave alone never do.
 

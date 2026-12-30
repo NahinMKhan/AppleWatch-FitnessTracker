@@ -45,7 +45,7 @@ struct OtherArm {
         let shape = shape(reps), span = Double(reps.last! - reps[0])
         (period, size) = (shape.period, shape.size)
         long = Int(min(125, max(50, 0.7 * span)))
-        next = reps.last! + 3 + long
+        next = max(reps.last! + 3, time + 1 - frames.count) + long      // older frames are gone
         limit = reps.last! + Int(1.4 * span) + 125
         var event: Event?
         while period > 0 && next <= time { event = look() ?? event }
@@ -61,7 +61,7 @@ struct OtherArm {
     func repeats(_ old: Shape, _ reps: [Int]) -> Bool {
         guard reps.count > 1, reps[0] - old.last <= 375 else { return false }
         let new = shape(reps), tempo = new.period / old.period
-        return tempo > 0.7 && tempo < 1.4 && new.size < Self.again * old.size
+        return tempo > 0.7 && tempo < 1.4 && new.size > 0 && new.size < Self.again * old.size
     }
 
     private func cut(_ a: Int, _ b: Int) -> Range<Int> {

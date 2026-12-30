@@ -67,7 +67,7 @@ class OtherArm:
         gaps = [b - a for a, b in zip(reps, reps[1:])]; span = reps[-1] - reps[0]
         self.period = float(median(gaps)); self.long = int(min(125, max(50, .7 * span)))
         i, j = self.cut(reps[0], reps[-1]); self.size = size(np.array(self.frames[i:j]))
-        self.next = reps[-1] + 3 + self.long; self.limit = reps[-1] + int(1.4 * span) + 125
+        self.next = max(reps[-1] + 3, self.t + 1 - len(self.frames)) + self.long; self.limit = reps[-1] + int(1.4 * span) + 125
         what = None
         while self.period and self.next <= self.t:
             what = self.look() or what

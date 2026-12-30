@@ -29,7 +29,8 @@ struct LiveWorkoutView: View {
                     } else if workout.live.start != nil {
                         LiftingView(workout: workout)
                     } else if let set = workout.log.sets.last {
-                        RestView(workout: workout, set: set, exercises: exercises)
+                        // An open dialog must not act on the next set.
+                        RestView(workout: workout, set: set, exercises: exercises).id(set.id)
                     } else {
                         ready
                     }
@@ -211,7 +212,7 @@ private struct RestView: View {
                 if let health = workout.health { Paused(health: health) }
                 WristHint(workout: workout)
                 header
-                SetFields(workout: workout, set: set, exercises: exercises).id(set.id)
+                SetFields(workout: workout, set: set, exercises: exercises)
                 Button("Remove set") { removing = true }
                     .font(.caption).foregroundStyle(.secondary).buttonStyle(.plain).padding(.top, 8)
             }
@@ -262,6 +263,7 @@ private struct RestView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .allowsHitTesting(!set.needsCheck)      // the time belongs to the exercise, so its name comes first
                 .accessibilityLabel("Rest")
                 .accessibilityHint("Changes when the rest alert comes")
             }
@@ -288,7 +290,7 @@ private struct SetFields: View {
             }
             if set.needsCheck { question } else { settled }
             HStack(spacing: 6) {
-                if Exercises.oneArm(set.exercise) || workout.isEachSide(set) {
+                if !set.needsCheck, Exercises.oneArm(set.exercise) || workout.isEachSide(set) {
                     Button { workout.toggleEachSide(set) } label: {
                         Text("Each side").recorderControl(selected: workout.isEachSide(set))
                     }

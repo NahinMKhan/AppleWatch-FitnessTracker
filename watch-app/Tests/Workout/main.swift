@@ -1,6 +1,6 @@
 // Replays watch CSVs through the same engine the app uses. From the repo root:
 // W=watch-app/FitnessTracker/Watch
-// swiftc -O $W/{Recording,MotionNet,SetTracker,PersonalMemory,WorkoutEngine,SetLog,MotionWatch,MotionArchive}.swift \
+// swiftc -O $W/{Recording,MotionNet,SetTracker,OtherArm,PersonalMemory,WorkoutEngine,SetLog,MotionWatch,MotionArchive}.swift \
 //   $W/../Exercises.swift watch-app/Tests/Workout/main.swift -o /tmp/workout-test
 // /tmp/workout-test $W/MotionNet.bin [set.csv or workout.motion …]
 import Foundation

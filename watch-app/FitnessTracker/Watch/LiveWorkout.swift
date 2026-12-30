@@ -242,19 +242,17 @@ final class LiveWorkout: ObservableObject {
     private func followOtherArm(from old: WorkoutEngine.Live, to new: WorkoutEngine.Live, closed: Bool) {
         let began = new.otherArm && (closed || !old.otherArm)
         let ended = new.otherArmEnd != nil && (closed || new.otherArmEnd != old.otherArmEnd)
-        guard let id = lastFound, let set = log[id] else { return }
-        if began || ended {
+        if began || ended, let id = lastFound, log[id] != nil {
             diary?.event(began ? "other arm" : "other arm done")
             if log.noticeOtherArm(after: id) { store(id) }
-            guard log[id].map(isEachSide) == true else { return }       // the person said it wasn't so
-            if began {
+            if log[id].map(isEachSide) == true {        // otherwise the person said it wasn't so
                 restAlert?.cancel()
                 restStart = nil
-            } else {
-                beginRest(from: max(set.end, date(new.otherArmEnd!)))
             }
-        } else if old.otherArm && !new.otherArm && !closed && restStart == nil && new.start == nil {
-            beginRest(from: set.end)        // the sensors paused, so its end is unknown
+        }
+        // Nobody is lifting, so there is always a rest to show, also when what moved wasn't a set.
+        if new.start == nil, !new.otherArm, restStart == nil, let last = log.sets.last {
+            beginRest(from: max(last.end, new.otherArmEnd.map(date) ?? last.end))
         }
     }
 
@@ -264,11 +262,13 @@ final class LiveWorkout: ObservableObject {
 
     private func add(_ found: DetectedSet) {
         let set = LoggedSet(found: found, start: date(found.start), end: date(found.end))
-        // The same question twice in a row needs one strong tap, and one answer settles both.
+        // The same question twice in a row needs one strong tap, because one answer usually settles both.
         let asked = log.sets.last.map { $0.needsCheck && $0.exercise == set.exercise } ?? false
         log.add(set, earlier: recorder.load(for: set.exercise))
         store(set.id)
         lastFound = set.id
+        // Whoever said "not one arm at a time" gets every set logged, small ones too.
+        if !isEachSide(set), log.sets.contains(where: { $0.exercise == set.exercise && $0.eachSide == false }) { stream?.forgetLast() }
         stream?.previous = set.sure ? set.exercise : stream?.previous
         beginRest(from: set.end)
         guard phase == .running else { return }
@@ -408,10 +408,12 @@ final class LiveWorkout: ObservableObject {
             stream?.memory = recorder.memory
             // The same answer may settle other sets.
             if let names = stream?.names ?? MotionNet.bundled()?.names {
-                log.recheck(memory: recorder.memory, names: names) { [recorder] in recorder.load(for: $0) }.forEach(store)
+                log.recheck(memory: recorder.memory, names: names) { [recorder] in recorder.load(for: $0) }.forEach {
+                    store($0)
+                    if log[$0]?.needsCheck == false { Alerts.shared.answered($0) }
+                }
             }
         }
-        if set.loadTyped == true, let load = set.load { recorder.remember(load, for: name) }
         if id == log.sets.last?.id {
             stream?.previous = name
             if let restStart { beginRest(from: restStart) }     // this exercise may need another rest
@@ -441,17 +443,17 @@ final class LiveWorkout: ObservableObject {
     func toggleEachSide(_ set: LoggedSet) {
         let on = !isEachSide(set)
         log.setEachSide(on, for: set.id, usual: eachSide.contains(set.exercise)).forEach(store)
-        if !set.needsCheck {
-            if on { recorder.eachSide.insert(set.exercise) } else { recorder.eachSide.remove(set.exercise) }
-        }
-        if !on, phase == .running, restStart == nil, liveStart == nil, set.id == lastFound { beginRest(from: set.end) }
+        if on { recorder.eachSide.insert(set.exercise) } else { recorder.eachSide.remove(set.exercise) }
+        guard !on, phase == .running else { return }
+        if set.id == lastFound { stream?.forgetLast() }
+        if set.id == log.sets.last?.id, liveStart == nil { beginRest(from: set.end) }
     }
 
     func confirm(_ id: UUID) { if let set = log[id] { rename(id, to: set.exercise) } }
 
     func setLoad(_ load: Load, for id: UUID) {
         log.setLoad(load, for: id).forEach(store)
-        // Under a guess it could end up with the wrong exercise. Renaming passes it on.
+        // Under a guess it could end up with the wrong exercise. Saving remembers the rest.
         if let set = log[id], !set.needsCheck { recorder.remember(load, for: set.exercise) }
     }
 
@@ -462,6 +464,7 @@ final class LiveWorkout: ObservableObject {
 
     func remove(_ id: UUID) {
         if let set = log[id] { recorder.memory.forget(features: set.detected.features) }
+        if id == lastFound { stream?.forgetLast() }
         log.remove(id)
         Drafts.remove(id)
         stream?.memory = recorder.memory
@@ -487,7 +490,11 @@ final class LiveWorkout: ObservableObject {
         phase = .summary
         endedAt = date ?? Date()
         WKInterfaceDevice.current().play(.stop)
-        if let last = stream?.finish() { add(last) }
+        if let last = stream?.finish() {
+            add(last)
+        } else if live.start != nil, let id = lastFound, log.noticeOtherArm(after: id) {
+            store(id)       // what was under way was the other arm
+        }
         closeFiles()
         stopSensing()
         let run = health, end = endedAt!
@@ -500,7 +507,7 @@ final class LiveWorkout: ObservableObject {
         saving = true
         defer { saving = false }
         await stopping?.value
-        let past = log.past, count = log.sets.count
+        let past = log.past, loads = log.loads, count = log.sets.count
         do {
             for set in log.sets {
                 let recording = recorder.recording(for: set, heartRate: includeHeartRate)
@@ -521,6 +528,7 @@ final class LiveWorkout: ObservableObject {
                 }
             }
             recorder.remember(past)
+            for (name, load) in loads { recorder.remember(load, for: name) }
             await closing?.value
             RecordingFiles.finishWorkouts()
             close()
@@ -609,4 +617,5 @@ private final class MotionStream: @unchecked Sendable {
     func finish() -> DetectedSet? { lock.withLock { engine.finish() } }
     func takeMost() -> (active: Float, peak: Float) { lock.withLock { engine.takeMost() } }
     func switchWrist() { lock.withLock { engine.switchWrist() } }
+    func forgetLast() { lock.withLock { engine.forgetLast() } }
 }

@@ -206,6 +206,12 @@ final class WorkoutEngine {
         return tracker.interrupt().flatMap(finish)
     }
 
+    /// The next set stands on its own, whatever it looks like.
+    func forgetLast() {
+        last = nil
+        other.clear()
+    }
+
     /// Summary of one labelled set, for teaching from Data Collection.
     static func features(of samples: [Sample], net: MotionNet, frame: WristFrame) -> [Float]? {
         net.reset()
@@ -240,7 +246,8 @@ final class WorkoutEngine {
     private func finish(_ set: SetTracker.Open) -> DetectedSet? {
         let start = time(set.start), end = time(tracker.end), guesses = rank(set), evidence = evidence(set), features = normalized(set)
         let name = guesses.first?.name ?? "", probability = guesses.first?.probability ?? 0
-        if let last, other.repeats(last.shape, set.reps), name == last.name || probability < Self.nameThreshold {
+        if let last, other.repeats(last.shape, set.reps), name == last.name || probability < Self.nameThreshold
+            && guesses.contains(where: { $0.name == last.name && $0.probability >= 0.2 }) {
             otherArmEnd = end
             other.clear()
             return nil
