@@ -376,7 +376,7 @@ final class MotionRecorder: NSObject, ObservableObject {
             return WorkoutEngine.features(of: Recording.samples(csv: csv), net: net, frame: frame)
         }).value else { return }
         memory = memory.matching(net.id)
-        memory.learn(exercise, features: features)
+        memory.correct(exercise, features: features)
     }
 
     func finishLive(_ set: Recording) {

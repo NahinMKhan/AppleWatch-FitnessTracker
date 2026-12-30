@@ -97,6 +97,8 @@ def applewatch(folder):
                 (f'wristMotion_{k}X', f'wristMotion_{k}Y', f'wristMotion_{k}Z')]
         d = d.dropna(subset=cols)
         v = d[cols].to_numpy(float)
+        if np.median(np.linalg.norm(v[:, 3:6], axis=1)) > 5:       # three files are in m/s2
+            v[:, :6] /= 9.80665
         _, x = resample(d.secondsElapsed.to_numpy(float), np.hstack([v[:, :3] + v[:, 3:6], v[:, 6:]]))
         yield record('applewatch', 'a1', x, [(0, len(x) / FS, m[2], int(m[3]))], False, side='l', name=path.stem)
 

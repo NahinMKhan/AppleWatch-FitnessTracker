@@ -148,7 +148,9 @@ struct SetLog {
             sets[i].before = sets[i].exercise
             sets[i].exercise = name
             sets[i].load = nil
-            sets[i].load = typed ?? load(for: name, earlier: earlier) ?? (sets[i].confirmed ? old : nil)
+            // No weight entered for a bodyweight exercise says nothing about one that needs weight.
+            let empty = old?.weight == 0 && Exercises.bodyweight.contains(sets[i].before ?? "")
+            sets[i].load = typed ?? load(for: name, earlier: earlier) ?? (sets[i].confirmed && !empty ? old : nil)
         }
         sets[i].confirmed = true
     }

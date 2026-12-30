@@ -10,15 +10,24 @@ struct PersonalMemory: Codable, Equatable {
     static let hint = 0.05                  // another name this likely is worth a question
     static let twin = 0.05                  // two exercises this close look the same on this wrist
     static let weak = 0.5                   // farther than this, a confirmed set is a poor match
+    static let same = 0.15                  // closer than this, it is the same set measured again
+    /// Names whose answers may mean another exercise that got its own name later: a hammer curl
+    /// confirmed as Bicep Curl, a cable crunch as Ab Crunches. Raise `names` when adding to these.
+    static let divided = ["Bicep Curl", "Ab Crunches"]
+    static let names = 1
     private(set) var examples: [String: [[Float]]] = [:]
     private(set) var model: String?
+    private(set) var knows: Int?            // `names` when these were learned
 
-    /// An app update with new weights makes older examples meaningless.
+    /// An app update with new weights makes older examples meaningless, and one with
+    /// new names makes some of them ambiguous.
     func matching(_ id: String) -> PersonalMemory {
-        if model == id { return self }
-        var fresh = PersonalMemory()
-        fresh.model = id
-        return fresh
+        if model == id, knows == Self.names { return self }
+        var kept = PersonalMemory()
+        kept.model = id
+        kept.knows = Self.names
+        if model == id { kept.examples = examples.filter { !Self.divided.contains($0.key) } }
+        return kept
     }
 
     mutating func learn(_ name: String, features: [Float]) {
@@ -32,6 +41,15 @@ struct PersonalMemory: Codable, Equatable {
             examples[name]?.removeAll { $0 == features }
             if examples[name]?.isEmpty == true { examples[name] = nil }
         }
+    }
+
+    /// A name fixed on the phone. Its features come from the saved file, so they only nearly
+    /// equal the ones learned on the wrist under the old name.
+    mutating func correct(_ name: String, features: [Float]) {
+        let near = examples.filter { $0.key != name }.values.joined()
+            .map { ($0, distance(features, [$0]) ?? .infinity) }.min { $0.1 < $1.1 }
+        if let near, near.1 < Self.same { forget(features: near.0) }
+        learn(name, features: features)
     }
 
     /// Mean distance to the two nearest confirmed sets.
@@ -84,7 +102,8 @@ struct PersonalMemory: Codable, Equatable {
         guard name != previous, d < Double(Self.radius) else { return false }
         return examples.contains { other, sets in
             guard other != name, let e = distance(features, sets) else { return false }
-            return e < Double(Self.radius) && e < d + Self.twin
+            // Curls that look alike can still differ clearly in grip.
+            return e < Double(Self.radius) && e < d + Self.twin && guesses.contains { $0.name == other && $0.probability >= 0.01 }
         }
     }
 }

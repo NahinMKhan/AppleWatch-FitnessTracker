@@ -243,6 +243,18 @@ for i in 0..<20 { memory.learn("Dips", features: [Float(i)]) }
 precondition(memory.examples["Dips"]!.count == PersonalMemory.limit)
 memory.learn("Dips", features: [.nan])
 precondition(memory.examples["Dips"]!.allSatisfy { !$0[0].isNaN })
+// Answers from before Hammer Curl and Cable Crunches had names may mean those, so they go once.
+var before = memory
+for name in ["Bicep Curl", "Ab Crunches", "Squats"] { before.learn(name, features: style) }
+var earlier = try JSONSerialization.jsonObject(with: JSONEncoder().encode(before)) as! [String: Any]
+precondition(earlier.removeValue(forKey: "knows") != nil && before.matching(net.id) == before)
+let updated = try JSONDecoder().decode(PersonalMemory.self, from: JSONSerialization.data(withJSONObject: earlier)).matching(net.id)
+precondition(Set(updated.examples.keys) == ["Dips", "Squats"] && updated.matching(net.id) == updated)
+// A name fixed on the phone replaces the old answer, although the features differ a little, and only that one.
+var phone = PersonalMemory()
+phone.learn("Bicep Curl", features: style); phone.learn("Bicep Curl", features: style.map { $0 + 0.4 })
+phone.correct("Hammer Curl", features: style.map { $0 + 0.07 })
+precondition(phone.examples["Bicep Curl"]! == [style.map { $0 + 0.4 }] && phone.examples["Hammer Curl"]!.count == 1)
 print("Personal memory checks passed")
 
 // The turn of the forearm tells curls and pushdowns apart, however the watch is worn.
@@ -281,6 +293,9 @@ precondition(first(10, [0.01, 0.01, 0.01, 0.97]).name == "Lat Pulldowns")       
 var hammer = PersonalMemory(), plain = PersonalMemory()
 hammer.learn("Hammer Curl", features: style); plain.learn("Bicep Curl", features: style)
 precondition(first(95, curling, hammer, style) == ("Hammer Curl", false) && first(95, curling, plain, style) == ("Bicep Curl", false))
+// Both learned and close together, but the grip leaves no doubt.
+plain.learn("Hammer Curl", features: style.map { $0 + 0.02 })
+precondition(first(10, curling, plain, style) == ("Bicep Curl", false) && first(60, curling, plain, style).asks)
 print("Grip checks passed")
 
 // The set log: guesses, corrections that settle other sets, weights and sets added by hand.
@@ -346,6 +361,14 @@ precondition(pair[twins[1].id]!.exercise == "Lat Pulldowns" && pair[twins[1].id]
 precondition(pair.unchecked == 1 && pair[far.id]!.needsCheck)
 let saved = try JSONDecoder().decode(LoggedSet.self, from: JSONEncoder().encode(pair.sets[0]))
 precondition(saved.exercise == "Lat Pulldowns" && saved.confirmed)
+// A crunch without weight that turns out to be a cable crunch has no weight yet.
+var cable = SetLog([found([("Ab Crunches", 0.95)], at: 0)])
+cable.rename(cable.sets[0].id, to: "Ab Crunches", earlier: nil)
+var bare = SetLog()
+bare.add(cable.sets[0], earlier: nil)
+precondition(bare.sets[0].load == Load())
+bare.rename(bare.sets[0].id, to: "Cable Crunches", earlier: nil)
+precondition(bare.sets[0].load == nil && bare.loads.isEmpty)
 // A good score is not enough when the name is new to this person and another is possible.
 func doubted(_ m: PersonalMemory, _ x: [Float], _ p: [Double], after previous: String? = nil) -> Bool {
     let names = ["Push Ups", "Dips"], score = p.map { log($0) }

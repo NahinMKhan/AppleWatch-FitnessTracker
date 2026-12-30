@@ -127,6 +127,9 @@ struct History: Codable, Equatable {
         var entry = entry
         entry.edited = true
         entry.checked = true
+        // No weight entered for a bodyweight exercise says nothing about one that needs weight.
+        if entry.weight == 0, let old = entries[entry.id], old.weight == 0, Exercises.bodyweight.contains(old.exercise),
+           !Exercises.bodyweight.contains(entry.exercise) { entry.weight = nil }
         entries[entry.id] = entry
     }
 
