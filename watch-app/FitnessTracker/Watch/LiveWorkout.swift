@@ -62,6 +62,7 @@ final class LiveWorkout: ObservableObject {
     private var told: LiveWorkoutStatus?        // what the phone heard last
     private var settled = false                 // no crashed workout is about to come back
     private var stillHere: Date?                // when someone said they are still training
+    private var toldDenied = false
     private var writing: Task<Void, Never>?     // the save under way
 
     private var defaults: UserDefaults { .standard }
@@ -220,6 +221,7 @@ final class LiveWorkout: ObservableObject {
         saved = nil
         savedSetIDs = []
         stillHere = nil
+        toldDenied = false
         Alerts.shared.clear()
         WKInterfaceDevice.current().play(.start)
         if resuming {
@@ -245,8 +247,9 @@ final class LiveWorkout: ObservableObject {
             Task { @MainActor in
                 self?.diary?.event("motion error: " + reason)
                 // Without motion the screen says so in a few seconds. Only a missing permission needs more.
-                if CMSensorRecorder.authorizationStatus() == .denied {
-                    self?.message = "FitnessTracker can’t read motion. Turn it on in Settings, under Privacy & Security, Motion & Fitness."
+                if let self, !self.toldDenied, CMSensorRecorder.authorizationStatus() == .denied {
+                    self.toldDenied = true         // every restart fails the same way
+                    self.message = "FitnessTracker can’t read motion. Turn it on in Settings, under Privacy & Security, Motion & Fitness."
                 }
             }
         })

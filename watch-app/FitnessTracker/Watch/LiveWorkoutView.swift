@@ -45,7 +45,8 @@ struct LiveWorkoutView: View {
             }
             .tabViewStyle(.page(indexDisplayMode: dimmed ? .never : .automatic))
             // Raising the wrist, or lifting, always shows the workout and not the page someone left open.
-            .onChange(of: scene != .active || workout.live.start != nil) { _, back in if back { page = 1 } }
+            .onChange(of: scene) { _, now in if now != .active { page = 1 } }
+            .onChange(of: workout.live.start != nil) { _, lifting in if lifting { page = 1 } }
             .sheet(item: $added) { SetEditor(workout: workout, id: $0.id, exercises: exercises, isNew: true) }
         case .summary:
             SummaryView(workout: workout, exercises: exercises)
@@ -78,9 +79,11 @@ private struct BlindView: View {
             Text("Not tracking").font(.system(.title3, design: .rounded, weight: .bold))
             Elapsed(since: since).font(.headline)
             // The app has tried for a minute by then.
-            Text(-since.timeIntervalSinceNow < 60 ? "Restarting the sensors…" : "If this lasts, restart the watch.")
-                .font(.caption2).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
+            TimelineView(.periodic(from: since, by: 1)) { now in
+                Text(now.date.timeIntervalSince(since) < 60 ? "Restarting the sensors…" : "If this lasts, restart the watch.")
+                    .font(.caption2).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .padding(.horizontal, 8)
     }
@@ -147,9 +150,9 @@ private struct LiftingView: View {
             Text(workout.live.exercise ?? "Identifying…")
                 .font(.system(.title3, design: .rounded, weight: .semibold))
                 .foregroundStyle(workout.live.exercise == nil ? .secondary : .primary)
-                .lineLimit(1).minimumScaleFactor(0.6).layoutPriority(1)
+                .lineLimit(1).minimumScaleFactor(0.6).fixedSize(horizontal: false, vertical: true)
             Text("\(workout.live.reps)")
-                .font(.system(size: Self.size, weight: .bold, design: .rounded))
+                .font(.system(size: Self.size * (target == nil ? 1 : 0.88), weight: .bold, design: .rounded))
                 .foregroundStyle(.green).monospacedDigit()
                 .contentTransition(.numericText())
                 .accessibilityLabel("\(workout.live.reps) reps")
@@ -275,7 +278,7 @@ private struct RestView: View {
                         if let health = workout.health { Paused(health: health) }
                         WristHint(workout: workout)
                         time.padding(.top, -12)      // the corner above needs less room than the system keeps
-                        SetFields(workout: workout, set: set, exercises: exercises)
+                        SetFields(workout: workout, set: set, exercises: exercises, closesOnLift: true)
                     }
                     .frame(minHeight: set.needsCheck ? nil : page.size.height + page.safeAreaInsets.bottom)
                     if set.byHand {
@@ -347,6 +350,7 @@ private struct SetFields: View {
     @ObservedObject var workout: LiveWorkout
     let set: LoggedSet
     let exercises: [String]
+    var closesOnLift = false        // the rest screen goes away when a set begins, and its sheets with it
     @State private var edit: Edit?
     @Environment(\.isLuminanceReduced) private var dimmed
 
@@ -368,7 +372,8 @@ private struct SetFields: View {
                     .accessibilityHint("Changes the exercise")
                 }
                 Button { edit = .weight } label: {
-                    Text(weight).font(.footnote.weight(.medium)).lineLimit(weight.contains("\n") ? 2 : 1)
+                    Text(weight).accessibilityLabel(weight.replacingOccurrences(of: "\n", with: weight.hasPrefix("Add") ? " " : ""))
+                        .font(.footnote.weight(.medium)).lineLimit(weight.contains("\n") ? 2 : 1)
                         .recorderControl(padding: 6, ink: set.load == nil && !set.needsCheck ? .green : .white)
                 }
                 .frame(width: set.needsCheck ? nil : 62)
@@ -396,7 +401,7 @@ private struct SetFields: View {
                     edit = nil
                 } interrupted: {
                     // The next set began before Done. Closing the dial still cancels.
-                    if workout.live.start != nil { workout.setLoad($0, for: set.id) }
+                    if closesOnLift, workout.live.start != nil { workout.setLoad($0, for: set.id) }
                 }
                 .recorderPage()
             }
@@ -562,8 +567,9 @@ private struct SetEditor: View {
                 if isNew {
                     ToolbarItem(placement: .cancellationAction) { Button("Cancel", systemImage: "xmark") { remove() } }
                 }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done", systemImage: "checkmark") { dismiss() }
+                // Changes to an existing set count at once, so the system's close button is enough there.
+                if isNew {
+                    ToolbarItem(placement: .confirmationAction) { Button("Done", systemImage: "checkmark") { dismiss() } }
                 }
             }
             .confirmationDialog("Remove this set?", isPresented: $removing) {
