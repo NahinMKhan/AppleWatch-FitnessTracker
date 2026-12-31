@@ -493,7 +493,7 @@ private struct LiveSetEditor: View {
             .alert("Set couldn’t be updated", isPresented: $failed) {
                 Button("OK") {}
             } message: {
-                Text("Make sure the watch is connected and the workout is still running, or edit the set in Home after it syncs.")
+                Text("Make sure the watch is connected, the workout is still running and both apps are up to date, or edit the set in Home after it syncs.")
             }
         }
     }

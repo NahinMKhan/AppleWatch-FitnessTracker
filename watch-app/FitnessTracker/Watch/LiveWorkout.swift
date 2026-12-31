@@ -461,7 +461,7 @@ final class LiveWorkout: ObservableObject {
         guard phase == .running, fix.workout == recorder.workout.id, fix.isValid, let set = log[fix.set] else { return false }
         if let name = fix.name(guessed: set.needsCheck), name != set.exercise || fix.confirmed != nil {
             let known = (SetView.exercises + recorder.library.names).first { $0.localizedCaseInsensitiveCompare(name) == .orderedSame }
-            guard known != nil || recorder.addExercise(name) else { return false }
+            if known == nil { _ = recorder.addExercise(name) }
             rename(set.id, to: known ?? name)
         }
         if let reps = fix.reps { setReps(reps, for: set.id) }
