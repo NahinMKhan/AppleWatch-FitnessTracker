@@ -116,7 +116,7 @@ struct WorkoutsView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(workouts.count == 1 ? "Is this workout yours?" : "Are these workouts yours?").font(.headline)
                 Text(workouts.count == 1 ? "The one from \(day) has another lifter ID. Installing the watch app again also does that."
-                     : "\(workouts.count.formatted(.number)), the last on \(day), have another lifter ID. Installing the watch app again also does that.")
+                     : "\(workouts.count.formatted(.number)) workouts, the last on \(day), have another lifter ID. Installing the watch app again also does that.")
                     .font(.subheadline).foregroundStyle(Style.muted)
             }
             HStack(spacing: 24) {
@@ -457,7 +457,7 @@ private struct LiveSetEditor: View {
                     }
                     HStack {
                         Text("Weight")
-                        TextField("Not set", text: $weight)
+                        TextField(exercise == set.exercise ? "Not set" : "From your watch", text: $weight)
                             .keyboardType(.decimalPad)
                             .multilineTextAlignment(.trailing)
                         Text("lb").foregroundStyle(Style.muted)
@@ -466,6 +466,11 @@ private struct LiveSetEditor: View {
                     Text((guessed && exercise != "Exercise" ? "The watch guessed this exercise. Saving confirms it. " : "") + "To add a custom exercise, tap Exercise and type its name. The watch uses this set’s motion to learn the name. Use 0 for bodyweight. Leave weight blank to keep the watch’s value.")
                 }
                 .listRowBackground(Style.surface)
+            }
+            .onChange(of: exercise) {
+                // An untouched weight belongs to the old name.
+                let old = Self.text(set.pounds)
+                if exercise != set.exercise { if weight == old { weight = "" } } else if weight.isEmpty { weight = old }
             }
             .scrollContentBackground(.hidden)
             .phoneBackdrop()
@@ -883,9 +888,11 @@ struct StartWorkoutView: View {
                 .phonePanel()
 
                 NavigationLink {
-                    ManualWorkoutView(store: store) { id in
-                        onSave()
-                        savedWorkout = id
+                    WhenOpened {
+                        ManualWorkoutView(store: store) { id in
+                            onSave()
+                            savedWorkout = id
+                        }
                     }
                 } label: {
                     Label(started ? "Continue on iPhone" : "Log on iPhone", systemImage: "plus")
@@ -907,6 +914,12 @@ struct StartWorkoutView: View {
             ToolbarItem(placement: .cancellationAction) { Button("Close", role: .cancel) { dismiss() }.tint(Style.negative) }
         }
     }
+}
+
+/// A link builds its screen ahead of time, so opening it again could show what was typed before last time.
+private struct WhenOpened<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+    var body: some View { content() }
 }
 
 private struct ManualWorkoutView: View {

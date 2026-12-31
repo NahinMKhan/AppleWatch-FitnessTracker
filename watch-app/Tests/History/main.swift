@@ -226,12 +226,10 @@ func fix(_ old: Summary, _ name: String? = nil, _ reps: Int? = nil, _ pounds: Do
 precondition(fix(sure).isEmpty && fix(sure, blank: true).isEmpty)
 let weightOnly = fix(sure, nil, nil, 35)
 precondition(weightOnly.pounds == 35 && weightOnly.reps == nil && weightOnly.name(guessed: false) == nil && weightOnly.name(guessed: true) == nil)
-// A new name keeps the weight that was on the screen, except the zero of a bodyweight exercise.
-let renamed = fix(sure, "Hammer Curl")
-precondition(renamed.name(guessed: false) == "Hammer Curl" && renamed.pounds == 30 && renamed.reps == nil)
-let abs0 = Summary(id: UUID(), exercise: "Ab Crunches", reps: 12, pounds: 0)
-precondition(fix(abs0, "Cable Crunches").pounds == nil && fix(abs0, "Sit Ups").pounds == 0 && fix(abs0, "Cable Crunches", nil, 60).pounds == 60)
-precondition(fix(sure, "Hammer Curl", blank: true).pounds == nil)
+// With a new name the watch looks up the weight, unless one was typed, even the same one.
+let renamed = fix(sure, "Hammer Curl", blank: true)
+precondition(renamed.name(guessed: false) == "Hammer Curl" && renamed.pounds == nil && renamed.reps == nil)
+precondition(fix(sure, "Hammer Curl", nil, 30).pounds == 30 && fix(sure, "Hammer Curl", nil, 25).pounds == 25)
 // Saving a guess confirms it, unless the watch has the answer by now. "Exercise" is no name.
 let guess = Summary(id: UUID(), exercise: "Lat Rows", reps: 8, pounds: nil, needsCheck: true)
 precondition(guess.title == "Lat Rows?" && sure.title == "Bicep Curl" && !fix(guess).isEmpty)

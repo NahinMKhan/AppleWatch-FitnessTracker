@@ -80,16 +80,14 @@ struct LiveCorrection: Equatable {
 }
 
 extension LiveCorrection {
+    /// The weight of a renamed set is nil unless someone typed one, because the watch knows
+    /// what this person lifts in the other exercise.
     init(workout: UUID, old: LiveWorkoutStatus.SetSummary, exercise: String, reps: Int, pounds: Double?) {
         let renamed = exercise != old.exercise
-        // No weight entered for a bodyweight exercise says nothing about one that needs weight.
-        let empty = old.pounds == 0 && Exercises.bodyweight.contains(old.exercise) && !Exercises.bodyweight.contains(exercise)
         self.init(workout: workout, set: old.id,
                   exercise: renamed ? exercise : nil,
                   confirmed: !renamed && old.needsCheck == true && exercise != "Exercise" ? exercise : nil,
-                  reps: reps == old.reps ? nil : reps,
-                  // The watch looks up another weight for a new name, so send the one that was on the screen.
-                  pounds: pounds == old.pounds && (!renamed || empty) ? nil : pounds)
+                  reps: reps == old.reps ? nil : reps, pounds: pounds == old.pounds && !renamed ? nil : pounds)
     }
 
     init?(message: [String: Any]) {

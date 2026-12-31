@@ -128,7 +128,7 @@ final class RecordingSync: NSObject, ObservableObject, WCSessionDelegate {
     }
 
     func sessionReachabilityDidChange(_ session: WCSession) {
-        if session.isReachable { Task { @MainActor in LiveWorkout.shared.publishToPhone(force: true) } }
+        if session.isReachable { Task { @MainActor in LiveWorkout.shared.linkIsUp() } }
     }
 
     func session(_ session: WCSession, didReceiveMessage message: [String: Any],

@@ -59,6 +59,7 @@ final class LiveWorkout: ObservableObject {
     private var attempt = UUID()
     private var lastFound: UUID?
     private var told: LiveWorkoutStatus?        // what the phone heard last
+    private var settled = false                 // no crashed workout is about to come back
 
     private var defaults: UserDefaults { .standard }
     private var saveToHealth: Bool { defaults.object(forKey: "saveToHealth") as? Bool ?? true }
@@ -175,6 +176,7 @@ final class LiveWorkout: ObservableObject {
         health = nil
         Task { await run?.stop(at: Date()); run?.discard() }
         phase = .idle
+        publishToPhone()
     }
 
     private func stopSensing() {
@@ -195,6 +197,7 @@ final class LiveWorkout: ObservableObject {
     private func beginMotion(resuming: Bool) {
         guard phase == .starting, let stream else { return }
         phase = .running
+        settled = true
         endedAt = nil
         saved = nil
         savedSetIDs = []
@@ -421,13 +424,15 @@ final class LiveWorkout: ObservableObject {
     /// After a crash the workout needs a moment to come back, so don't call it over yet.
     func linkIsUp() {
         Task {
-            if phase != .running { try? await Task.sleep(for: .seconds(5)) }
+            if !settled { try? await Task.sleep(for: .seconds(5)) }
+            settled = true
             publishToPhone(force: true)
         }
     }
 
     /// Tells the phone what is new, and now and then that nothing is.
     func publishToPhone(force: Bool = false) {
+        guard settled, phase != .starting else { return }
         let usual = eachSide
         let otherArm = live.otherArm && log.sets.last.map(isEachSide) == true
         let state: LiveWorkoutStatus.Phase
@@ -454,9 +459,10 @@ final class LiveWorkout: ObservableObject {
     /// A set fixed on the phone while the workout runs.
     func correct(_ fix: LiveCorrection) -> Bool {
         guard phase == .running, fix.workout == recorder.workout.id, fix.isValid, let set = log[fix.set] else { return false }
-        if let name = fix.name(guessed: set.needsCheck) {
-            if !SetView.exercises.contains(name) { _ = recorder.addExercise(name) }
-            rename(set.id, to: name)
+        if let name = fix.name(guessed: set.needsCheck), name != set.exercise || fix.confirmed != nil {
+            let known = (SetView.exercises + recorder.library.names).first { $0.localizedCaseInsensitiveCompare(name) == .orderedSame }
+            guard known != nil || recorder.addExercise(name) else { return false }
+            rename(set.id, to: known ?? name)
         }
         if let reps = fix.reps { setReps(reps, for: set.id) }
         if let pounds = fix.pounds { setLoad(Load(weight: pounds), for: set.id) }
@@ -558,7 +564,6 @@ final class LiveWorkout: ObservableObject {
         guard phase == .running else { return }
         source.stop()
         phase = .summary
-        publishToPhone()
         endedAt = date ?? Date()
         WKInterfaceDevice.current().play(.stop)
         if let last = stream?.finish() {
@@ -568,6 +573,7 @@ final class LiveWorkout: ObservableObject {
         }
         closeFiles()
         stopSensing()
+        publishToPhone()        // with the set that was still open
         let run = health, end = endedAt!
         stopping = Task { await run?.stop(at: end) }
     }
