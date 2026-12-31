@@ -59,8 +59,8 @@ struct WorkoutActivityWidget: Widget {
         if context.isStale || context.state.phase == .interrupted {
             Image(systemName: "applewatch")
                 .accessibilityLabel("Waiting for Apple Watch")
-        } else if context.state.phase == .lifting {
-            Text(compact ? context.state.reps.formatted() : "\(context.state.reps.formatted()) reps")
+        } else if context.state.phase == .lifting, context.state.reps > 0 {
+            Text(compact ? context.state.reps.formatted() : context.state.repsText)
                 .accessibilityLabel("\(context.state.reps.formatted()) repetitions")
                 .font(.subheadline.weight(.semibold)).monospacedDigit()
         } else if context.state.phase == .resting, let since = context.state.since {
@@ -71,7 +71,7 @@ struct WorkoutActivityWidget: Widget {
                 .accessibilityLabel("Elapsed rest")
         } else {
             Image(systemName: "applewatch")
-                .accessibilityLabel("Ready to lift")
+                .accessibilityLabel(context.state.title)
         }
     }
 }

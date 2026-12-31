@@ -12,6 +12,7 @@ struct WorkoutActivityAttributes: ActivityAttributes {
         let reps: Int
         let since: Date?
 
+        var repsText: String { reps == 1 ? "1 rep" : "\(reps.formatted()) reps" }
         var title: String {
             switch phase {
             case .ready: "Ready to lift"

@@ -1,6 +1,6 @@
 // iPhone history, corrections and exports. From the repo root:
 // A=watch-app/FitnessTracker
-// swiftc $A/Exercises.swift $A/Phone/History.swift $A/Watch/Recording.swift watch-app/Tests/History/main.swift -o /tmp/history-test
+// swiftc $A/{Exercises,LiveStatus,Phone/History,Watch/Recording}.swift watch-app/Tests/History/main.swift -o /tmp/history-test
 import Foundation
 
 let day = 86_400.0, base = Date(timeIntervalSince1970: 1_790_000_000)
@@ -157,3 +157,136 @@ precondition(Exercises.valid("Hammer Curl 2") && !Exercises.valid("a,b") && !Exe
 precondition(Set(Exercises.all).count == Exercises.all.count && Exercises.all.allSatisfy(Exercises.valid))
 precondition(Exercises.bodyweight.isSubset(of: Exercises.all))
 print("History, workout and progress checks passed")
+
+// A workout with a set missing its weight can prevent a volume record but not be beaten, and an ID can change hands.
+func week(_ n: Double, _ pounds: [Double?], person: String = "a") -> WorkoutEntry {
+    WorkoutEntry(sets: pounds.enumerated().map { i, weight in
+        var s = set("Squats", weight ?? 0, 10, n * 7 * day + Double(i) * 120, session: "w\(n)", person: person)
+        if weight == nil { s.weight = nil }
+        return s
+    })
+}
+let light = week(0, [100])
+precondition(WorkoutHighlights(workout: week(2, [150, 200]), history: [light, week(1, [200, 200, nil])]).records.isEmpty)
+precondition(WorkoutHighlights(workout: week(2, [200, 200, 200]), history: [week(1, [200, 200, nil])]).records.isEmpty)
+precondition(WorkoutHighlights(workout: week(2, [200, 200, 200]), history: [light, week(1, [200, 200, nil])]).records.map(\.kind) == [.volume])
+precondition(WorkoutHighlights(workout: week(1, [150], person: "b"), history: [week(0, [200])], me: ["a", "b"]).records.isEmpty)
+precondition(WorkoutHighlights(workout: week(1, [150], person: "b"), history: [week(0, [200]), week(0, [100], person: "b")], me: ["a"]).records.count == 2)
+
+// Who is who: the first lifter, until the watch comes back with a new ID and someone answers.
+var gym = History(), lifters = Lifters()
+precondition(lifters.me(in: gym) == [Lifters.phone] && lifters.unknown(in: gym) == nil)
+gym.add(set("Squats", 1, 1, -day, session: "p", person: Lifters.phone))
+gym.add(set("Squats", 1, 1, 0, session: "1", person: "old"))
+precondition(lifters.me(in: gym) == [Lifters.phone, "old"] && lifters.unknown(in: gym) == nil)
+gym.add(set("Squats", 1, 1, day, session: "2", person: "new"))
+gym.add(set("Squats", 1, 1, 2 * day, session: "3", person: "friend"))
+precondition(lifters.unknown(in: gym) == "friend")
+lifters.answer("friend", isMe: false, in: gym)
+precondition(lifters.unknown(in: gym) == "new" && lifters.me(in: gym) == [Lifters.phone, "old"])
+lifters.answer("new", isMe: true, in: gym)
+precondition(lifters.unknown(in: gym) == nil && lifters.me(in: gym) == [Lifters.phone, "old", "new"] && lifters.others == ["friend"])
+lifters.choose([Lifters.phone, "friend"], among: gym.people)
+precondition(lifters.me(in: gym) == [Lifters.phone, "friend"] && lifters.others == ["old", "new"] && lifters.unknown(in: gym) == nil)
+// Nobody is a possible answer, and the next lifter is still asked about.
+lifters.choose([Lifters.phone], among: gym.people)
+gym.add(set("Squats", 1, 1, 3 * day, session: "4", person: "third"))
+precondition(lifters.me(in: gym) == [Lifters.phone] && lifters.unknown(in: gym) == "third")
+let sameLifters = try JSONDecoder().decode(Lifters.self, from: JSONEncoder().encode(lifters))
+precondition(sameLifters == lifters)
+
+// A workout typed in on the phone.
+var typed = TypedWorkout(opened: base, changed: base)
+precondition(typed.isEmpty && typed.minutes == 1 && !typed.sets[0].valid)
+// The clock starts with the first entry, not with the empty form.
+let empty = typed.sets
+typed.opened = base.addingTimeInterval(-4 * 60 * 60); typed.changed = typed.opened
+typed.sets = [TypedSet(exercise: "Leg Press", reps: 12, weight: "270,5", effort: .zero), TypedSet(exercise: "Dips", effort: .failed), TypedSet(exercise: "Dips")]
+typed.touch(before: empty, at: base)
+precondition(typed.start == base && typed.minutes == 1)
+typed.touch(before: typed.sets, at: base.addingTimeInterval(45 * 60))
+precondition(typed.minutes == 45 && typed.start == base && typed.sets.allSatisfy(\.valid) && !typed.isEmpty)
+typed.touch(before: typed.sets, at: base.addingTimeInterval(day))
+precondition(typed.minutes == 45)
+let logged = typed.entries()
+precondition(logged.allSatisfy { $0.person == Lifters.phone })
+precondition(logged.map(\.weight) == [270.5, nil, nil] && logged.map(\.note) == ["To failure", "Failed next rep", ""])
+precondition(WorkoutEntry(sets: logged).minutes == 45 && Set(logged.map(\.session)).count == 1 && logged[0].reserveEstimate == nil)
+typed.chosenMinutes = 60
+precondition(typed.start == base.addingTimeInterval(-15 * 60) && WorkoutEntry(sets: typed.entries()).minutes == 60)
+typed.chosenStart = base.addingTimeInterval(-day)
+precondition(typed.start == base.addingTimeInterval(-day) && typed.minutes == 60)
+// Only the start chosen: ten minutes earlier makes it longer, yesterday says nothing about the length.
+var late = TypedWorkout(sets: typed.sets, opened: base, changed: base.addingTimeInterval(45 * 60))
+late.chosenStart = base.addingTimeInterval(-10 * 60)
+precondition(late.minutes == 55)
+late.chosenStart = base.addingTimeInterval(-day)
+precondition(late.minutes == 45)
+late.changed = base.addingTimeInterval(3 * 60)
+precondition(late.minutes == 60)
+late.chosenStart = base.addingTimeInterval(-20 * 60)
+late.changed = base.addingTimeInterval(200 * 60)
+precondition(late.minutes == 220)
+late.chosenStart = base; late.changed = base
+precondition(late.minutes == 1)
+let sameTyped = try JSONDecoder().decode(TypedWorkout.self, from: JSONEncoder().encode(typed))
+precondition(sameTyped == typed)
+// The watch doesn't know it, so a correction of the watch's own last set still counts.
+var both = History()
+let onWatch = set("Dips", 20, 8, -5 * day, session: "w")
+([onWatch] + logged).forEach { both.add($0) }
+precondition(both.isLatest(onWatch) && both.isLatest(logged[2]) && !both.isLatest(logged[1]))
+print("Records, lifter and typed workout checks passed")
+
+// The live link: the phone sends only what was changed there.
+typealias Summary = LiveWorkoutStatus.SetSummary
+let running = UUID(), sure = Summary(id: UUID(), exercise: "Bicep Curl", reps: 10, pounds: 30)
+func fix(_ old: Summary, _ name: String? = nil, _ reps: Int? = nil, _ pounds: Double? = nil, blank: Bool = false) -> LiveCorrection {
+    let made = LiveCorrection(workout: running, old: old, exercise: name ?? old.exercise, reps: reps ?? old.reps, pounds: blank ? nil : pounds ?? old.pounds)
+    precondition(LiveCorrection(message: made.message) == made && made.isValid)
+    return made
+}
+precondition(fix(sure).isEmpty && fix(sure, blank: true).isEmpty)
+let weightOnly = fix(sure, nil, nil, 35)
+precondition(weightOnly.pounds == 35 && weightOnly.reps == nil && weightOnly.name(guessed: false) == nil && weightOnly.name(guessed: true) == nil)
+// With a new name the watch looks up the weight, unless one was typed, even the same one.
+let renamed = fix(sure, "Hammer Curl", blank: true)
+precondition(renamed.name(guessed: false) == "Hammer Curl" && renamed.pounds == nil && renamed.reps == nil)
+precondition(fix(sure, "Hammer Curl", nil, 30).pounds == 30 && fix(sure, "Hammer Curl", nil, 25).pounds == 25)
+// Saving a guess confirms it, unless the watch has the answer by now. "Exercise" is no name.
+let guess = Summary(id: UUID(), exercise: "Lat Rows", reps: 8, pounds: nil, needsCheck: true)
+precondition(guess.title == "Lat Rows?" && sure.title == "Bicep Curl" && !fix(guess).isEmpty)
+precondition(fix(guess).name(guessed: true) == "Lat Rows" && fix(guess).name(guessed: false) == nil)
+precondition(fix(guess, "Dumbbell Rows").name(guessed: false) == "Dumbbell Rows" && fix(guess, "Dumbbell Rows").confirmed == nil)
+precondition(fix(Summary(id: UUID(), exercise: "Exercise", reps: 8, needsCheck: true)).isEmpty)
+precondition(LiveCorrection(message: ["liveWorkoutID": "x"]) == nil)
+precondition(!LiveCorrection(workout: running, set: sure.id, exercise: "a,b").isValid && !LiveCorrection(workout: running, set: sure.id, reps: 501).isValid)
+// An older phone app always sends the name and the reps.
+let older = LiveCorrection(message: ["liveWorkoutID": running.uuidString, "liveSetID": sure.id.uuidString, "exercise": "Dips", "reps": 9])!
+precondition(older.name(guessed: false) == "Dips" && older.reps == 9 && older.pounds == nil)
+
+// The watch reports what is new, and once a minute that nothing is.
+func status(_ phase: LiveWorkoutStatus.Phase, _ reps: Int, _ sets: [Summary], at time: Double) -> LiveWorkoutStatus {
+    LiveWorkoutStatus(workout: running, phase: phase, exercise: nil, reps: reps, since: base, lastSet: sets.last,
+                      completedSets: sets, updated: base.addingTimeInterval(time))
+}
+let first = status(.lifting, 3, [], at: 0)
+precondition(first.news(since: nil) == .more && status(.lifting, 3, [], at: 59).news(since: first) == .none)
+precondition(status(.lifting, 3, [], at: 60).news(since: first) == .more && status(.lifting, 4, [], at: 2).news(since: first) == .count)
+precondition(status(.resting, 3, [], at: 2).news(since: first) == .more && status(.lifting, 3, [sure], at: 2).news(since: first) == .more)
+precondition(status(.resting, 0, [Summary(id: sure.id, exercise: "Bicep Curl", reps: 11, pounds: 30)], at: 2).news(since: status(.resting, 0, [sure], at: 1)) == .more)
+precondition(LiveWorkoutStatus.stale > 2 * LiveWorkoutStatus.heartbeat && LiveWorkoutStatus.gone > LiveWorkoutStatus.stale)
+precondition(status(.lifting, 1, [], at: 0).repsText == "1 rep" && Summary(id: UUID(), exercise: "Dips", reps: 1, eachSide: true).repsText == "1 rep each side")
+// A report from an older watch app has none of the newer fields.
+let plain = Data(#"{"id":"\#(sure.id.uuidString)","exercise":"Dips","reps":5}"#.utf8)
+let fromOlder = try JSONDecoder().decode(Summary.self, from: plain)
+precondition(fromOlder == Summary(id: sure.id, exercise: "Dips", reps: 5))
+// A screen left open keeps the sets when the watch has saved the workout or started another one.
+let during = LiveWorkoutStatus(workout: UUID(), phase: .resting, exercise: nil, reps: 0, since: nil, lastSet: sure, completedSets: [sure], updated: base)
+var over = during; over.phase = .ended
+let saved = LiveWorkoutStatus(workout: during.workout, phase: .ended, exercise: nil, reps: 0, since: nil, lastSet: nil, completedSets: [], updated: base)
+let next = LiveWorkoutStatus(workout: UUID(), phase: .ready, exercise: nil, reps: 0, since: nil, lastSet: nil, completedSets: [], updated: base)
+precondition(during.following(nil) == during && during.following(over) == over && over.following(during) == during)
+precondition(during.following(saved) == over && during.following(next) == over && saved.following(during) == during)
+
+print("Live link checks passed")

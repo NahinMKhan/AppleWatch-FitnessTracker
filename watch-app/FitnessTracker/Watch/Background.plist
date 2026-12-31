@@ -3,6 +3,8 @@
 <plist version="1.0"><dict>
     <key>WKBackgroundModes</key>
     <array><string>workout-processing</string><string>audio</string></array>
+    <key>WKSupportsLiveActivityLaunchAttributeTypes</key>
+    <array/>
     <key>NSHealthUpdateUsageDescription</key>
     <string>Track your sets when the display sleeps, and save finished workouts so they count toward your Fitness rings.</string>
 </dict></plist>

@@ -27,9 +27,6 @@ struct FitnessPhoneApp: App {
                         WorkoutActivityController.shared.receive(sync.liveWorkout, mayStart: true)
                     }
                 }
-                .onChange(of: sync.liveWorkout?.updated) {
-                    WorkoutActivityController.shared.receive(sync.liveWorkout, mayStart: phase == .active)
-                }
                 .tint(Style.accent)
                 .preferredColorScheme(.dark)
         }
@@ -46,32 +43,23 @@ private struct MobileHome: View {
 
     @ObservedObject var store: HistoryStore
     @AppStorage("mobileDisplayName") private var displayName = ""
-    @AppStorage("mobileParticipant") private var participant: String?
     @State private var page: Page = .home
     @State private var feedScope: FeedScope = .all
     @State private var showingStart = false
-
-    private var profilePerson: String? {
-        if let participant, store.history.people.contains(participant) { return participant }
-        // The earliest watch workout supplies the initial profile. Local phone
-        // entries must not take that place when the first watch data arrives.
-        return store.workouts.reversed().first { $0.sets[0].person != Style.phonePerson }?.sets[0].person
-    }
 
     var body: some View {
         ZStack(alignment: .bottom) {
             Style.canvas.ignoresSafeArea()
 
             TabView(selection: $page) {
-                WorkoutsView(store: store, displayName: displayName, participant: profilePerson,
-                             scope: $feedScope)
+                WorkoutsView(store: store, displayName: displayName, scope: $feedScope)
+                    .toolbar(.hidden, for: .tabBar)
                     .tag(Page.home)
-                ProfileView(store: store, displayName: $displayName, participant: $participant,
-                            profilePerson: profilePerson)
+                ProfileView(store: store, displayName: $displayName)
+                    .toolbar(.hidden, for: .tabBar)
                     .tag(Page.profile)
             }
-            .tabViewStyle(.page(indexDisplayMode: .never))
-            .background(.clear)
+            // Pages to swipe between would take the swipes that confirm or delete a set.
 
             LinearGradient(
                 stops: [
@@ -94,7 +82,7 @@ private struct MobileHome: View {
             if url == WorkoutActivityAttributes.homeURL { page = .home }
         }
         .sheet(isPresented: $showingStart) {
-            StartWorkoutView(store: store, person: profilePerson ?? Style.phonePerson) {
+            StartWorkoutView(store: store) {
                 feedScope = .mine
                 page = .home
             }
@@ -106,7 +94,7 @@ private struct MobileHome: View {
             HStack(spacing: 4) {
                 ForEach(Page.allCases, id: \.self) { tab in
                     Button {
-                        withAnimation(.smooth(duration: 0.28)) { page = tab }
+                        page = tab
                     } label: {
                         HStack(spacing: 8) {
                             Image(systemName: tab.icon).imageScale(.medium)
@@ -153,7 +141,6 @@ enum Style {
     static let edge = Color.white.opacity(0.12)
     static let line = Color.white.opacity(0.09)
     static let dockBackdrop = Color(white: 0.035)
-    static let phonePerson = "local-phone"
 
     static let screenTitle = Font.system(.largeTitle, weight: .bold)
     static let cardTitle = Font.system(.title2, weight: .semibold)
@@ -175,6 +162,8 @@ enum Style {
         let trimmed = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? "You" : trimmed
     }
+
+    static func lifter(_ person: String) -> String { person.isEmpty ? "Lifter" : "Lifter \(person.prefix(6))" }
 }
 
 struct PhoneHeader<Trailing: View>: View {

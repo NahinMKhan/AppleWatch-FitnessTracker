@@ -9,7 +9,6 @@ enum FeedScope: String, CaseIterable {
 struct WorkoutsView: View {
     @ObservedObject var store: HistoryStore
     let displayName: String
-    let participant: String?
     @Binding var scope: FeedScope
     @State private var showingRecordings = false
     @State private var summaryID: UUID?
@@ -17,13 +16,9 @@ struct WorkoutsView: View {
     private var workouts: [WorkoutEntry] {
         switch scope {
         case .all: store.workouts
-        case .mine: store.workouts.filter(isMine)
-        case .friends: store.workouts.filter { !isMine($0) }
+        case .mine: store.workouts.filter(store.isMine)
+        case .friends: store.workouts.filter { !store.isMine($0) }
         }
-    }
-
-    private func isMine(_ workout: WorkoutEntry) -> Bool {
-        workout.sets[0].person == participant || workout.sets[0].person == Style.phonePerson
     }
 
     var body: some View {
@@ -34,6 +29,8 @@ struct WorkoutsView: View {
                     if let ready = store.workoutReady {
                         summaryNotice(ready)
                     }
+                    let strangers = store.strangers
+                    if !strangers.isEmpty { question(about: strangers) }
                     filters
                     if workouts.isEmpty {
                         emptyFeed
@@ -42,7 +39,7 @@ struct WorkoutsView: View {
                         ForEach(feed) { workout in
                             NavigationLink(value: workout.id) {
                                 WorkoutCard(workout: workout, author: author(for: workout),
-                                            highlights: WorkoutHighlights(workout: workout, history: store.workouts))
+                                            highlights: WorkoutHighlights(workout: workout, history: store.workouts, me: store.me))
                             }
                             .buttonStyle(.plain)
                             if workout.id != feed.last?.id {
@@ -112,6 +109,30 @@ struct WorkoutsView: View {
         .padding(.bottom, 12)
     }
 
+    /// Someone shares the watch, or it made up a new ID when its app was installed again.
+    private func question(about workouts: [WorkoutEntry]) -> some View {
+        let person = workouts[0].sets[0].person, day = workouts[0].start.formatted(.dateTime.month().day())
+        return VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(workouts.count == 1 ? "Is this workout yours?" : "Are these workouts yours?").font(.headline)
+                Text(workouts.count == 1 ? "The one from \(day) has another lifter ID. Installing the watch app again also does that."
+                     : "\(workouts.count.formatted(.number)) workouts, the last on \(day), have another lifter ID. Installing the watch app again also does that.")
+                    .font(.subheadline).foregroundStyle(Style.muted)
+            }
+            HStack(spacing: 24) {
+                Button("Yes, mine") { store.answer(person, isMe: true) }.foregroundStyle(Style.accent)
+                Button("Someone else’s") { store.answer(person, isMe: false) }.foregroundStyle(Style.muted)
+            }
+            .font(.subheadline.weight(.semibold))
+            .buttonStyle(.plain)
+            .frame(minHeight: 44)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+        .phonePanel(radius: 14)
+        .padding(.bottom, 12)
+    }
+
     private var filters: some View {
         HStack(spacing: 24) {
             ForEach(FeedScope.allCases, id: \.self) { option in
@@ -154,9 +175,7 @@ struct WorkoutsView: View {
     }
 
     private func author(for workout: WorkoutEntry) -> String {
-        if isMine(workout) { return Style.name(displayName) }
-        let id = workout.sets[0].person
-        return id.isEmpty ? "Lifter" : "Lifter \(id.prefix(6))"
+        store.isMine(workout) ? Style.name(displayName) : Style.lifter(workout.sets[0].person)
     }
 }
 
@@ -170,29 +189,30 @@ private struct LiveWorkoutPanel: View {
     let names: [String]
     @ObservedObject private var sync = RecordingSync.shared
     @State private var edit: Edit?
-    @State private var showingSession = false
+    @State private var session: LiveWorkoutStatus?
 
     var body: some View {
-        if let status = sync.liveWorkout, status.phase != .ended {
-            TimelineView(.periodic(from: .now, by: 1)) { timeline in
-                let age = timeline.date.timeIntervalSince(status.updated)
-                if age < 120 {
-                    panel(status, now: timeline.date, stale: age > 15)
+        // The sheets hang on the stack, so an edit stays open when the workout ends.
+        VStack(spacing: 0) {
+            if let status = sync.liveWorkout, status.phase != .ended {
+                TimelineView(.periodic(from: .now, by: 1)) { timeline in
+                    let age = status.age(at: timeline.date)
+                    if age < LiveWorkoutStatus.gone {
+                        panel(status, now: timeline.date, stale: age > LiveWorkoutStatus.stale)
+                    }
                 }
             }
-            .sheet(isPresented: $showingSession) {
-                LiveWorkoutDetail(initial: status, names: names)
-            }
-            .sheet(item: $edit) { selected in
-                LiveSetEditor(workout: selected.workout, set: selected.set, names: names)
-            }
+        }
+        .sheet(item: $session) { LiveWorkoutDetail(initial: $0, names: names) }
+        .sheet(item: $edit) { selected in
+            LiveSetEditor(workout: selected.workout, set: selected.set, names: names)
         }
     }
 
     private func panel(_ status: LiveWorkoutStatus, now: Date, stale: Bool) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             Button {
-                showingSession = true
+                session = status
             } label: {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {
@@ -215,11 +235,11 @@ private struct LiveWorkoutPanel: View {
                 Rectangle().fill(Style.line).frame(height: 1)
                 HStack(spacing: 12) {
                     Button {
-                        showingSession = true
+                        session = status
                     } label: {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Last set").font(.caption).foregroundStyle(Style.muted)
-                            Text("\(last.exercise) · \(last.reps.formatted(.number)) reps")
+                            Text("\(last.title) · \(last.repsText)")
                                 .font(.subheadline)
                         }
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
@@ -265,8 +285,8 @@ private struct LiveSetHeading: View {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
                 Text(title).font(Style.cardTitle).tracking(-0.4)
                 Spacer(minLength: 4)
-                if status.phase == .lifting {
-                    Text("\(status.reps.formatted(.number)) reps")
+                if status.phase == .lifting, status.reps > 0 {
+                    Text(status.repsText)
                         .font(.title3.weight(.semibold)).monospacedDigit()
                         .contentTransition(.numericText())
                 }
@@ -287,16 +307,14 @@ private struct LiveWorkoutDetail: View {
     @ObservedObject private var sync = RecordingSync.shared
     @Environment(\.dismiss) private var dismiss
     @State private var editing: LiveWorkoutStatus.SetSummary?
+    @State private var seen: LiveWorkoutStatus?
 
-    private var status: LiveWorkoutStatus {
-        guard let latest = sync.liveWorkout, latest.workout == initial.workout else { return initial }
-        return latest
-    }
+    private var status: LiveWorkoutStatus { (seen ?? initial).following(sync.liveWorkout) }
 
     var body: some View {
         NavigationStack {
             TimelineView(.periodic(from: .now, by: 1)) { timeline in
-                let stale = timeline.date.timeIntervalSince(status.updated) > 15
+                let stale = status.phase != .ended && status.age(at: timeline.date) > LiveWorkoutStatus.stale
                 ScrollView {
                     VStack(alignment: .leading, spacing: 24) {
                         LiveSetHeading(status: status, now: timeline.date, stale: stale)
@@ -334,16 +352,17 @@ private struct LiveWorkoutDetail: View {
             .sheet(item: $editing) { set in
                 LiveSetEditor(workout: initial.workout, set: set, names: names)
             }
+            .onChange(of: sync.liveWorkout) { seen = status }
         }
     }
 
     private var exerciseGroups: [(name: String, sets: [LiveWorkoutStatus.SetSummary])] {
         let sets = status.sets
         var seen = Set<String>()
-        let grouped = Dictionary(grouping: sets, by: \.exercise)
+        let grouped = Dictionary(grouping: sets, by: \.title)
         return sets.compactMap { set in
-            guard seen.insert(set.exercise).inserted, let matching = grouped[set.exercise] else { return nil }
-            return (set.exercise, matching)
+            guard seen.insert(set.title).inserted, let matching = grouped[set.title] else { return nil }
+            return (set.title, matching)
         }
     }
 
@@ -357,7 +376,7 @@ private struct LiveWorkoutDetail: View {
                         .font(.subheadline)
                         .foregroundStyle(Style.muted)
                     Spacer(minLength: 4)
-                    Text("\(set.reps.formatted(.number)) reps")
+                    Text(set.repsText)
                         .font(.subheadline.monospacedDigit())
                     Text(set.weightText)
                         .font(.subheadline.monospacedDigit())
@@ -396,21 +415,31 @@ private struct LiveSetEditor: View {
         self.names = names
         _exercise = State(initialValue: set.exercise)
         _reps = State(initialValue: set.reps)
-        _weight = State(initialValue: set.pounds.map { $0.formatted(.number.grouping(.never)) } ?? "")
+        _weight = State(initialValue: Self.text(set.pounds))
     }
+
+    private static func text(_ pounds: Double?) -> String { pounds.map { $0.formatted(.number.grouping(.never)) } ?? "" }
+    private var guessed: Bool { exercise == set.exercise && set.needsCheck == true }
 
     private var typedWeight: String { weight.trimmingCharacters(in: .whitespaces) }
 
     private var parsedWeight: Double? {
-        Double(typedWeight.replacingOccurrences(of: ",", with: "."))
+        // Kilograms don't fit in three decimals, so an untouched field keeps the exact weight.
+        typedWeight == Self.text(set.pounds) ? set.pounds : Double(typedWeight.replacingOccurrences(of: ",", with: "."))
     }
 
     private var validWeight: Bool {
         typedWeight.isEmpty || parsedWeight.map { (0...3500).contains($0) } == true
     }
 
-    private var changedWeight: Double? {
-        parsedWeight == set.pounds ? nil : parsedWeight
+    private func save() {
+        let fix = LiveCorrection(workout: workout, old: set, exercise: exercise, reps: reps, pounds: parsedWeight)
+        guard !fix.isEmpty else { dismiss(); return }
+        saving = true
+        RecordingSync.shared.correctLiveSet(fix) { saved in
+            saving = false
+            if saved { dismiss() } else { failed = true }
+        }
     }
 
     var body: some View {
@@ -420,22 +449,27 @@ private struct LiveSetEditor: View {
                     NavigationLink {
                         ExercisePicker(names: names, selection: $exercise)
                     } label: {
-                        LabeledContent("Exercise", value: exercise)
+                        LabeledContent("Exercise", value: guessed ? set.title : exercise)
                     }
                     Stepper(value: $reps, in: 0...500) {
-                        LabeledContent("Reps", value: reps.formatted(.number))
+                        LabeledContent(set.eachSide == true ? "Reps each side" : "Reps", value: reps.formatted(.number))
                     }
                     HStack {
                         Text("Weight")
-                        TextField("Not set", text: $weight)
+                        TextField(exercise == set.exercise ? "Not set" : "From your watch", text: $weight)
                             .keyboardType(.decimalPad)
                             .multilineTextAlignment(.trailing)
                         Text("lb").foregroundStyle(Style.muted)
                     }
                 } footer: {
-                    Text("To add a custom exercise, tap Exercise and type its name. The watch uses this set’s motion to learn the name. Use 0 for bodyweight. Leave weight blank to keep the watch’s value.")
+                    Text((guessed && exercise != "Exercise" ? "The watch guessed this exercise. Saving confirms it. " : "") + "To add a custom exercise, tap Exercise and type its name. The watch uses this set’s motion to learn the name. Use 0 for bodyweight. Leave weight blank to keep the watch’s value.")
                 }
                 .listRowBackground(Style.surface)
+            }
+            .onChange(of: exercise) {
+                // An untouched weight belongs to the old name.
+                let old = Self.text(set.pounds)
+                if exercise != set.exercise { if weight == old { weight = "" } } else if weight.isEmpty { weight = old }
             }
             .scrollContentBackground(.hidden)
             .phoneBackdrop()
@@ -444,21 +478,14 @@ private struct LiveSetEditor: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel", role: .cancel) { dismiss() }.tint(Style.negative) }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") {
-                        saving = true
-                        RecordingSync.shared.correctLiveSet(workout: workout, set: set.id,
-                                                            exercise: exercise, reps: reps, pounds: changedWeight) { saved in
-                            saving = false
-                            if saved { dismiss() } else { failed = true }
-                        }
-                    }
+                    Button("Save", action: save)
                     .disabled(saving || !Exercises.valid(exercise) || !validWeight)
                 }
             }
             .alert("Set couldn’t be updated", isPresented: $failed) {
                 Button("OK") {}
             } message: {
-                Text("Make sure the watch is connected and the workout is still running, or edit the set in Home after it syncs.")
+                Text("Make sure the watch is connected, the workout is still running and both apps are up to date, or edit the set in Home after it syncs.")
             }
         }
     }
@@ -478,7 +505,7 @@ private struct WorkoutCard: View {
             HStack(alignment: .center, spacing: 12) {
                 PhoneAvatar(name: author)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(author)
+                    Text("\(author) · \(workout.start.formatted(date: .omitted, time: .shortened))")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                     Text(workout.start, format: .dateTime.weekday(.wide).month(.abbreviated).day())
@@ -594,7 +621,7 @@ struct WorkoutDetail: View {
     var body: some View {
         Group {
             if let workout {
-                let highlights = WorkoutHighlights(workout: workout, history: store.workouts)
+                let highlights = WorkoutHighlights(workout: workout, history: store.workouts, me: store.me)
                 List {
                     Section {
                         summaryPanel(workout, highlights: highlights)
@@ -638,6 +665,7 @@ struct WorkoutDetail: View {
                     .listRowBackground(Style.surface)
                 }
                 .scrollContentBackground(.hidden)
+                .contentMargins(.bottom, 96, for: .scrollContent)       // room for the dock
                 .navigationTitle(asSummary ? "Workout summary" : workout.start.formatted(.dateTime.weekday(.wide).month().day()))
                 .onAppear {
                     session = workout.sets[0].session
@@ -654,8 +682,12 @@ struct WorkoutDetail: View {
 
     private func summaryPanel(_ workout: WorkoutEntry, highlights: WorkoutHighlights) -> some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text(workout.start.formatted(.dateTime.weekday(.wide).month().day()))
-                .font(Style.cardTitle).tracking(-0.4)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(workout.start.formatted(.dateTime.weekday(.wide).month().day()))
+                    .font(Style.cardTitle).tracking(-0.4)
+                Text("Started at \(workout.start.formatted(date: .omitted, time: .shortened))")
+                    .font(.subheadline).foregroundStyle(Style.muted)
+            }
             HStack(spacing: 12) {
                 PhoneMetric(label: "Duration", value: "\(workout.minutes.formatted(.number)) min")
                 PhoneMetric(label: "Volume", value: "\(workout.volume.formatted(.number.precision(.fractionLength(0...1)))) lb")
@@ -817,9 +849,9 @@ private struct ExercisePicker: View {
 
 struct StartWorkoutView: View {
     @ObservedObject var store: HistoryStore
-    let person: String
     let onSave: () -> Void
     @State private var savedWorkout: UUID?
+    @State private var started = false          // something was typed in and not saved yet
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -855,12 +887,14 @@ struct StartWorkoutView: View {
                 .phonePanel()
 
                 NavigationLink {
-                    ManualWorkoutView(store: store, person: person) { id in
-                        onSave()
-                        savedWorkout = id
+                    WhenOpened {
+                        ManualWorkoutView(store: store) { id in
+                            onSave()
+                            savedWorkout = id
+                        }
                     }
                 } label: {
-                    Label("Log on iPhone", systemImage: "plus")
+                    Label(started ? "Continue on iPhone" : "Log on iPhone", systemImage: "plus")
                         .font(.body.weight(.semibold))
                         .padding(16)
                         .frame(maxWidth: .infinity)
@@ -872,6 +906,7 @@ struct StartWorkoutView: View {
             .padding(20)
         }
         .phoneBackdrop()
+        .onAppear { started = store.draft != nil }
         .navigationTitle("Start workout")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -880,42 +915,28 @@ struct StartWorkoutView: View {
     }
 }
 
-private struct ManualSet: Identifiable {
-    let id = UUID()
-    var exercise = ""
-    var reps = 10
-    var weight = ""
-    var effort: ManualEffort = .unspecified
-
-    enum ManualEffort: String, CaseIterable {
-        case unspecified = "Not logged"
-        case zero = "0 reps left"
-        case failed = "Failed next rep"
-    }
-
-    var pounds: Double? {
-        let input = weight.trimmingCharacters(in: .whitespaces)
-        if input.isEmpty { return nil }
-        return Double(input.replacingOccurrences(of: ",", with: "."))
-    }
-
-    var valid: Bool {
-        Exercises.valid(exercise) && (weight.trimmingCharacters(in: .whitespaces).isEmpty
-                                      || pounds.map { (0...3500).contains($0) } == true)
-    }
+/// A link builds its screen ahead of time, so opening it again could show what was typed before last time.
+private struct WhenOpened<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+    var body: some View { content() }
 }
 
 private struct ManualWorkoutView: View {
     @ObservedObject var store: HistoryStore
-    let person: String
     let finish: (UUID) -> Void
-    @State private var sets = [ManualSet()]
-    @State private var start = Date()
+    @State private var workout: TypedWorkout
     @State private var saveFailed = false
+    @State private var clearing = false
+
+    init(store: HistoryStore, finish: @escaping (UUID) -> Void) {
+        self.store = store
+        self.finish = finish
+        _workout = State(initialValue: store.draft ?? TypedWorkout())
+    }
 
     var body: some View {
         Form {
-            ForEach($sets) { $set in
+            ForEach($workout.sets) { $set in
                 Section {
                     NavigationLink {
                         ExercisePicker(names: store.names, selection: $set.exercise)
@@ -933,12 +954,12 @@ private struct ManualWorkoutView: View {
                         Text("lbs").foregroundStyle(Style.muted)
                     }
                     Picker("Effort", selection: $set.effort) {
-                        ForEach(ManualSet.ManualEffort.allCases, id: \.self) { effort in
+                        ForEach(TypedSet.Effort.allCases, id: \.self) { effort in
                             Text(effort.rawValue).tag(effort)
                         }
                     }
-                    if sets.count > 1 {
-                        Button("Remove set", role: .destructive) { sets.removeAll { $0.id == set.id } }
+                    if workout.sets.count > 1 {
+                        Button("Remove set", role: .destructive) { workout.sets.removeAll { $0.id == set.id } }
                             .tint(Style.negative)
                     }
                 }
@@ -946,18 +967,38 @@ private struct ManualWorkoutView: View {
             }
             Section {
                 Button("Add set", systemImage: "plus") {
-                    var next = ManualSet()
-                    if let last = sets.last {
+                    var next = TypedSet()
+                    if let last = workout.sets.last {
                         next.exercise = last.exercise
                         next.reps = last.reps
                         next.weight = last.weight
                     }
-                    sets.append(next)
+                    workout.sets.append(next)
                 }
             } footer: {
                 Text("Leave weight blank if unknown. Enter 0 for bodyweight.")
             }
             .listRowBackground(Style.surface)
+            Section {
+                DatePicker("Started", selection: Binding { workout.start } set: { workout.chosenStart = $0 }, in: ...Date())
+                Stepper {
+                    LabeledContent("Duration", value: "\(workout.minutes.formatted(.number)) min")
+                } onIncrement: {
+                    workout.chosenMinutes = min(600, (workout.minutes / 5 + 1) * 5)
+                } onDecrement: {
+                    workout.chosenMinutes = max(1, (workout.minutes - 1) / 5 * 5)
+                }
+            }
+            .listRowBackground(Style.surface)
+            if !workout.isEmpty {
+                Section {
+                    Button("Clear all", role: .destructive) { clearing = true }.tint(Style.negative)
+                        .confirmationDialog("Clear this workout?", isPresented: $clearing, titleVisibility: .visible) {
+                            Button("Clear all", role: .destructive) { workout = TypedWorkout() }
+                        }
+                } footer: { Text("Your entries stay here until you save or clear them.") }
+                .listRowBackground(Style.surface)
+            }
         }
         .scrollContentBackground(.hidden)
         .phoneBackdrop()
@@ -966,26 +1007,20 @@ private struct ManualWorkoutView: View {
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 Button("Save", action: save)
-                    .disabled(!sets.allSatisfy(\.valid))
+                    .disabled(!workout.sets.allSatisfy(\.valid))
             }
         }
+        .onChange(of: workout.sets) { old, _ in workout.touch(before: old) }
+        .onChange(of: workout) { store.draft = workout.isEmpty ? nil : workout }
         .alert("Workout couldn’t be saved", isPresented: $saveFailed) {
             Button("OK") {}
         } message: { Text("Your entries are still here. Try saving again.") }
     }
 
     private func save() {
-        let session = UUID().uuidString
-        let end = max(Date(), start.addingTimeInterval(Double(sets.count)))
-        let step = end.timeIntervalSince(start) / Double(sets.count)
-        let entries = sets.enumerated().map { index, set in
-            SetEntry(id: set.id, session: session, person: person, exercise: set.exercise,
-                     reps: set.reps, weight: set.pounds, start: start.addingTimeInterval(Double(index) * step),
-                     end: start.addingTimeInterval(Double(index + 1) * step), edited: true,
-                     reportedRIR: set.effort == .zero ? "0" : nil,
-                     stopReason: set.effort == .failed ? set.effort.rawValue : nil)
-        }
+        let entries = workout.entries()
         if let first = entries.first, store.saveManualWorkout(entries) {
+            store.draft = nil
             finish(first.id)
         } else {
             saveFailed = true

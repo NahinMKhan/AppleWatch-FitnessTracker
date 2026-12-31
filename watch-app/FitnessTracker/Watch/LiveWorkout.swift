@@ -58,6 +58,8 @@ final class LiveWorkout: ObservableObject {
     private var stopping: Task<Void, Never>?
     private var attempt = UUID()
     private var lastFound: UUID?
+    private var told: LiveWorkoutStatus?        // what the phone heard last
+    private var settled = false                 // no crashed workout is about to come back
 
     private var defaults: UserDefaults { .standard }
     private var saveToHealth: Bool { defaults.object(forKey: "saveToHealth") as? Bool ?? true }
@@ -174,6 +176,7 @@ final class LiveWorkout: ObservableObject {
         health = nil
         Task { await run?.stop(at: Date()); run?.discard() }
         phase = .idle
+        publishToPhone()
     }
 
     private func stopSensing() {
@@ -194,6 +197,7 @@ final class LiveWorkout: ObservableObject {
     private func beginMotion(resuming: Bool) {
         guard phase == .starting, let stream else { return }
         phase = .running
+        settled = true
         endedAt = nil
         saved = nil
         savedSetIDs = []
@@ -328,7 +332,7 @@ final class LiveWorkout: ObservableObject {
 
     func refreshRestPreference() {
         if phase == .running, let restStart { beginRest(from: restStart) }
-        publishToPhone()
+        publishToPhone(force: true)
     }
 
     /// Forgetting to end a workout should not drain the battery or spoil its length.
@@ -365,7 +369,7 @@ final class LiveWorkout: ObservableObject {
     /// Core Motion can go silent without an error, for example after the watch left the wrist.
     private func watchMotion() {
         sentry = Task { [weak self] in
-            var watch = MotionWatch(), tick = MotionSource.now, minute = tick, update = tick
+            var watch = MotionWatch(), tick = MotionSource.now, minute = tick
             watch.woke(at: tick + 10)        // the first time, the system asks for permission
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(1))
@@ -390,10 +394,7 @@ final class LiveWorkout: ObservableObject {
                     self.diary?.event(watch.blind ? "blind" : "motion is back", session: state)
                     if watch.blind { tap(.lost); Alerts.shared.blind() } else { Alerts.shared.seeing() }
                 }
-                if now - update >= 5 {
-                    self.publishToPhone()
-                    update = now
-                }
+                self.publishToPhone()       // sets are also changed on the watch itself
                 if now - minute >= 60 {
                     self.diary?.minute(self.source.takeHealth(), seconds: now - minute, most: self.stream?.takeMost(), session: state)
                     minute = now
@@ -420,33 +421,55 @@ final class LiveWorkout: ObservableObject {
         live.otherWrist = false
     }
 
-    func publishToPhone() {
+    /// After a crash the workout needs a moment to come back, so don't call it over yet.
+    func linkIsUp() {
+        Task {
+            if !settled { try? await Task.sleep(for: .seconds(5)) }
+            settled = true
+            publishToPhone(force: true)
+        }
+    }
+
+    /// Tells the phone what is new, and now and then that nothing is.
+    func publishToPhone(force: Bool = false) {
+        guard settled, phase != .starting else {
+            // Too early to speak of a workout, but a rest time set on the phone can be confirmed.
+            if force { RecordingSync.shared.publishLive(nil, keep: true) }
+            return
+        }
+        let usual = eachSide
+        let otherArm = live.otherArm && log.sets.last.map(isEachSide) == true
         let state: LiveWorkoutStatus.Phase
         if phase != .running { state = .ended }
         else if blindSince != nil { state = .interrupted }
-        else if liveStart != nil { state = .lifting }
+        else if liveStart != nil || otherArm { state = .lifting }
         else if log.sets.last != nil { state = .resting }
         else { state = .ready }
         let completed = log.sets.map {
-            LiveWorkoutStatus.SetSummary(id: $0.id, exercise: $0.exercise, reps: $0.reps, pounds: $0.load?.pounds.weight)
+            LiveWorkoutStatus.SetSummary(id: $0.id, exercise: $0.exercise, reps: $0.reps, pounds: $0.load?.pounds.weight,
+                                         eachSide: $0.eachSide ?? usual.contains($0.exercise) ? true : nil,
+                                         needsCheck: $0.needsCheck ? true : nil)
         }
-        RecordingSync.shared.publishLive(LiveWorkoutStatus(
-            workout: recorder.workout.id, phase: state, exercise: live.exercise, reps: live.reps,
+        let status = LiveWorkoutStatus(
+            workout: recorder.workout.id, phase: state, exercise: liveStart == nil && otherArm ? "Other arm" : live.exercise, reps: live.reps,
             since: state == .lifting ? liveStart : restStart, lastSet: completed.last, completedSets: completed, updated: Date()
-        ))
+        )
+        let news = force ? .more : status.news(since: told)
+        guard news != .none else { return }
+        told = status
+        RecordingSync.shared.publishLive(status, keep: news == .more)
     }
 
-    func correctFromPhone(workout: UUID, set: UUID, name: String, reps: Int, pounds: Double?) -> Bool {
-        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard phase == .running, workout == recorder.workout.id, let prior = log[set],
-              Exercises.valid(name), (0...500).contains(reps),
-              pounds.map({ (0...3500).contains($0) }) ?? true else { return false }
-        if prior.exercise != name {
-            if !SetView.exercises.contains(name) { _ = recorder.addExercise(name) }
-            rename(set, to: name)
+    /// A set fixed on the phone while the workout runs.
+    func correct(_ fix: LiveCorrection) -> Bool {
+        guard phase == .running, fix.workout == recorder.workout.id, fix.isValid, let set = log[fix.set] else { return false }
+        if let name = fix.name(guessed: set.needsCheck), name != set.exercise || fix.confirmed != nil {
+            let known = (SetView.exercises + recorder.library.names).first { $0.localizedCaseInsensitiveCompare(name) == .orderedSame }
+            if known == nil { _ = recorder.addExercise(name) }
+            rename(set.id, to: known ?? name)
         }
-        setReps(reps, for: set)
-        if let pounds { setLoad(Load(weight: pounds), for: set) }
+        if let reps = fix.reps { setReps(reps, for: set.id) }
+        if let pounds = fix.pounds { setLoad(Load(weight: pounds), for: set.id) }
         publishToPhone()
         return true
     }
@@ -545,7 +568,6 @@ final class LiveWorkout: ObservableObject {
         guard phase == .running else { return }
         source.stop()
         phase = .summary
-        publishToPhone()
         endedAt = date ?? Date()
         WKInterfaceDevice.current().play(.stop)
         if let last = stream?.finish() {
@@ -555,6 +577,7 @@ final class LiveWorkout: ObservableObject {
         }
         closeFiles()
         stopSensing()
+        publishToPhone()        // with the set that was still open
         let run = health, end = endedAt!
         stopping = Task { await run?.stop(at: end) }
     }

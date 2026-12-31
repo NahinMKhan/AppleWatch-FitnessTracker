@@ -25,7 +25,7 @@ drawings, and [measured accuracy](ml/README.md#accuracy).
 
 After cloning, run `mkdir -p data/raw data/processed` from the repo root.
 Open `watch-app/FitnessTracker/FitnessTracker.xcodeproj`.
-Choose your signing team for both apps. Run the iPhone app on your iPhone,
+Choose your signing team for all three targets (iPhone app, watch app and Live Activity). Run the iPhone app on your iPhone,
 then select the watch app scheme and run it on the paired Apple Watch.
 For a simulator check, select the FitnessTracker Watch App scheme and a
 watchOS 10 or newer simulator. The companion requires iOS 17 or newer.
@@ -107,15 +107,25 @@ still, such as leg press, can't be detected.
 
 ## iPhone
 
-**Workouts** lists every session with its sets, total weight and new bests. Tap a set
+**Home** lists every workout with its sets, total weight and records. Tap a set
 to fix its name, reps or weight, or add a set you missed. Swipe a set marked **?** right if
-its name is correct. Name fixes are sent back to
-the watch, which learns from them. **Progress** charts top weight, most reps or total
-weight for each exercise.
+its name is correct, or left to delete it. Name fixes are sent back to
+the watch, which learns from them.
 
-**… → Recordings** holds the raw motion files. Exports include your corrections. **Whole
-workouts** has everything the watch recorded, including sets it missed, with a log of how
-the sensors behaved. Share one if tracking went wrong.
+During a workout on the watch, Home shows the current exercise, reps and rest, and you can
+fix finished sets there. If you open the iPhone app during the workout, the lock screen shows
+it too. The watch reports changes at once and otherwise once a minute.
+
+**+ → Log on iPhone** is for a workout without the watch. What you type is kept until you
+save it, also when the app closes.
+
+**Profile** has your training time and, under **Exercise progress**, a chart of top weight, most
+reps or total weight for each exercise. The watch gives each lifter an ID, and a new one after its
+app was installed again. The iPhone asks whose workouts they are. Tap your name to change the answer.
+
+The **waveform button** on Home opens the recordings, the raw motion files. Exports include your
+corrections. **Whole workouts** has everything the watch recorded, including sets it missed, with a
+log of how the sensors behaved. Share one if tracking went wrong.
 Deleting the files there keeps your history. The watch removes its own copy 30 days
 after the phone confirms receiving it.
 
@@ -167,7 +177,7 @@ and raw motion still transfer to the paired phone.
 5. The set number advances per exercise. The session menu shows rest since
    the last saved lift ended. Time spent reviewing counts toward rest.
    Rest and Walking intervals don't reset it.
-6. On the phone, **… → Recordings** groups files by session. Tap a recording, **Export**
+6. On the phone, the waveform button on Home groups files by session. Tap a recording, **Export**
    beside a session, or **Export all**, then AirDrop to your Mac. Keep the
    original CSVs in `data/raw/`. The set menu shows pending deliveries
    and offers retry or resend. Existing watch CSVs also sync.

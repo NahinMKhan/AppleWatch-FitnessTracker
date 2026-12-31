@@ -10,16 +10,25 @@ final class HistoryStore: ObservableObject {
     @Published private(set) var history = History()
     @Published private(set) var workouts: [WorkoutEntry] = []
     @Published var error: String?
-    @Published private(set) var workoutReady: UUID?
-    private var completionDate: Date?
-    /// Only matters when several people share the watch.
-    @Published var person: String? { didSet { refresh() } }
+    /// The workout the watch just saved, until its summary was opened.
+    @Published private var completion: WorkoutCompletion?
+    /// Which of the watch's lifters are this person.
+    @Published private(set) var lifters = Lifters()
+    private(set) var me: Set<String> = []
+
+    var workoutReady: UUID? { completion?.setIDs.first { history.entries[$0] != nil } }
 
     private let url: URL
 
     private init(url: URL = URL.applicationSupportDirectory.appendingPathComponent("history.json"),
                  initialHistory: History? = nil) {
         self.url = url
+        let defaults = UserDefaults.standard
+        if let answers = defaults.data(forKey: "lifters").flatMap({ try? JSONDecoder().decode(Lifters.self, from: $0) }) {
+            lifters = answers
+        } else if let one = defaults.string(forKey: "mobileParticipant") {
+            lifters = Lifters(mine: [one])          // from when only one could be picked
+        }
         if let initialHistory {
             history = initialHistory
             refresh()
@@ -48,7 +57,33 @@ final class HistoryStore: ObservableObject {
     }
     #endif
 
-    private func refresh() { workouts = history.workouts(person: person) }
+    private func refresh() {
+        me = lifters.me(in: history)
+        workouts = history.workouts()
+    }
+
+    func isMine(_ workout: WorkoutEntry) -> Bool { me.contains(workout.sets[0].person) }
+
+    /// Workouts of a lifter nobody was asked about yet, newest first.
+    var strangers: [WorkoutEntry] {
+        guard let person = lifters.unknown(in: history) else { return [] }
+        return workouts.filter { $0.sets[0].person == person }
+    }
+
+    func answer(_ person: String, isMe: Bool) {
+        lifters.answer(person, isMe: isMe, in: history)
+        saveLifters()
+    }
+
+    func choose(_ people: Set<String>) {
+        lifters.choose(people, among: history.people)
+        saveLifters()
+    }
+
+    private func saveLifters() {
+        UserDefaults.standard.set(try? JSONEncoder().encode(lifters), forKey: "lifters")
+        refresh()
+    }
 
     private func save() {
         refresh()
@@ -96,17 +131,21 @@ final class HistoryStore: ObservableObject {
                 && summary.setIDs.allSatisfy(history.knows)
                 && summary.setIDs.contains { history.entries[$0] != nil }
         }.max { $0.savedAt < $1.savedAt }
-        guard let latest, completionDate.map({ latest.savedAt > $0 }) ?? true else { return }
-        workoutReady = latest.setIDs.first { history.entries[$0] != nil }
-        completionDate = latest.savedAt
+        guard let latest, completion.map({ latest.savedAt > $0.savedAt }) ?? true else { return }
+        completion = latest
     }
 
     func dismissSummary() {
-        if let completionDate {
-            UserDefaults.standard.set(completionDate.timeIntervalSince1970, forKey: "dismissedWorkoutSummary")
+        if let completion {
+            UserDefaults.standard.set(completion.savedAt.timeIntervalSince1970, forKey: "dismissedWorkoutSummary")
         }
-        workoutReady = nil
-        completionDate = nil
+        completion = nil
+    }
+
+    /// A workout being typed in, kept in case the sheet or the app is closed before it is saved.
+    var draft: TypedWorkout? {
+        get { UserDefaults.standard.data(forKey: "typedWorkout").flatMap { try? JSONDecoder().decode(TypedWorkout.self, from: $0) } }
+        set { UserDefaults.standard.set(newValue.flatMap { try? JSONEncoder().encode($0) }, forKey: "typedWorkout") }
     }
 
     /// Records a phone-only session without creating raw watch files or sending corrections.
