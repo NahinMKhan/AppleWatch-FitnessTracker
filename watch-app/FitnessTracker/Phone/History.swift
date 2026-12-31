@@ -18,7 +18,6 @@ struct SetEntry: Codable, Identifiable, Equatable {
     var reportedRIR: String?
     var stopReason: String?
     var predictedRepsInReserve: Int?
-    var typed: Bool?                // logged on this iPhone, so the watch never knew it
 
     var reserveEstimate: String? {
         guard !failedAttempt, !reportedZeroRIR,
@@ -143,15 +142,15 @@ struct WorkoutHighlights {
         let same = me.contains(person) ? me : [person]
         let previous = history.filter { $0.start < workout.start && same.contains($0.sets[0].person) }
         var weights: [String: Double] = [:]
-        var volumes: [String: Double] = [:]
+        var volumes: [String: Double] = [:], partial: [String: Double] = [:]
         for earlier in previous {
             for (name, sets) in earlier.exercises {
                 if let weight = Self.topWeight(sets)?.pounds {
                     weights[name] = max(weights[name, default: 0], weight)
                 }
-                // A set without a weight still leaves the others to beat.
-                let volume = sets.filter(\.checked).reduce(0) { $0 + $1.volume }
-                if volume > 0 { volumes[name] = max(volumes[name, default: 0], volume) }
+                if let volume = Self.totalVolume(sets) { volumes[name] = max(volumes[name, default: 0], volume) }
+                // With a set unknown it was at least this much, so it can only prevent a record.
+                partial[name] = max(partial[name, default: 0], sets.filter(\.checked).reduce(0) { $0 + $1.volume })
             }
         }
 
@@ -161,7 +160,7 @@ struct WorkoutHighlights {
                let weight = top.pounds, weight > previous {
                 records.append(Record(exercise: name, kind: .weight, pounds: weight, setID: top.id))
             }
-            if let previous = volumes[name], let volume = Self.totalVolume(sets), volume > previous {
+            if let previous = volumes[name], let volume = Self.totalVolume(sets), volume > max(previous, partial[name] ?? 0) {
                 records.append(Record(exercise: name, kind: .volume, pounds: volume, setID: nil))
             }
         }
@@ -196,17 +195,17 @@ struct ProgressPoint: Identifiable, Equatable {
 /// Whose workouts these are. The watch makes up an ID for each lifter, and a new one after
 /// it was installed again, so one person can have several.
 struct Lifters: Codable, Equatable {
-    static let phone = "local-phone"        // logged here before the watch had an ID
+    static let phone = "local-phone"        // typed in on this iPhone
 
     private(set) var mine: Set<String> = []
     private(set) var others: Set<String> = []
 
     init(mine: Set<String> = []) { self.mine = mine }
 
-    /// Until someone says otherwise, the first lifter owns this iPhone.
+    /// Until there is an answer, the first lifter owns this iPhone.
     func me(in history: History) -> Set<String> {
-        guard mine.isEmpty else { return mine.union([Self.phone]) }
-        let first = history.entries.values.filter { $0.person != Self.phone && !others.contains($0.person) }.min { $0.start < $1.start }
+        guard mine.isEmpty, others.isEmpty else { return mine.union([Self.phone]) }
+        let first = history.entries.values.filter { $0.person != Self.phone }.min { $0.start < $1.start }
         return Set([Self.phone, first?.person].compactMap { $0 })
     }
 
@@ -241,6 +240,8 @@ struct TypedSet: Codable, Identifiable, Equatable {
     var weight = ""
     var effort = Effort.unspecified
 
+    var isEmpty: Bool { exercise.isEmpty && weight.isEmpty }
+
     var pounds: Double? {
         Double(weight.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: "."))
     }
@@ -259,25 +260,34 @@ struct TypedWorkout: Codable, Equatable {
     var chosenStart: Date?
     var chosenMinutes: Int?
 
-    var isEmpty: Bool { sets.allSatisfy { $0.exercise.isEmpty && $0.weight.isEmpty } }
+    var isEmpty: Bool { sets.allSatisfy(\.isEmpty) }
 
     /// Typed in between sets, it lasted from the first entry to the last.
     var start: Date { chosenStart ?? chosenMinutes.map { changed.addingTimeInterval(-60 * Double($0)) } ?? opened }
-    var minutes: Int { chosenMinutes ?? min(600, max(1, Int(changed.timeIntervalSince(start) / 60))) }
+    var minutes: Int {
+        if let chosenMinutes { return chosenMinutes }
+        let typing = max(1, Int(changed.timeIntervalSince(opened) / 60))
+        guard let chosenStart else { return min(600, typing) }
+        let since = Int(changed.timeIntervalSince(chosenStart) / 60)
+        // Typed in long afterwards, only the person knows. An hour is a start.
+        return (1...180).contains(since) ? since : typing < 10 ? 60 : min(600, typing)
+    }
 
-    /// Finishing it the next day doesn't make the workout a day long.
-    mutating func touch(at now: Date = Date()) {
+    /// The clock starts with the first entry, not with an empty form. Finishing it
+    /// the next day doesn't make the workout a day long.
+    mutating func touch(before old: [TypedSet], at now: Date = Date()) {
+        if old.allSatisfy(\.isEmpty) { opened = now; changed = now }
         if now.timeIntervalSince(changed) < 3 * 60 * 60 { changed = now }
     }
 
-    func entries(person: String) -> [SetEntry] {
+    func entries() -> [SetEntry] {
         let session = UUID().uuidString, start = start, step = 60 * Double(minutes) / Double(sets.count)
         return sets.enumerated().map { i, set in
             let stop: String? = set.effort == .failed ? "Failed next rep" : nil
-            return SetEntry(id: set.id, session: session, person: person, exercise: set.exercise, reps: set.reps, weight: set.pounds,
+            return SetEntry(id: set.id, session: session, person: Lifters.phone, exercise: set.exercise, reps: set.reps, weight: set.pounds,
                             start: start.addingTimeInterval(Double(i) * step), end: start.addingTimeInterval(Double(i + 1) * step),
                             note: set.effort == .zero ? "To failure" : stop ?? "", edited: true,
-                            reportedRIR: set.effort == .zero ? "0" : nil, stopReason: stop, typed: true)
+                            reportedRIR: set.effort == .zero ? "0" : nil, stopReason: stop)
         }
     }
 }
@@ -306,12 +316,9 @@ struct History: Codable, Equatable {
         entries[entry.id] = entry
     }
 
-    /// Whether this is the person's most recent set of its exercise, as far as the watch knows.
+    /// Whether this is the person's most recent set of its exercise.
     func isLatest(_ entry: SetEntry) -> Bool {
-        !entries.values.contains {
-            $0.person == entry.person && $0.exercise == entry.exercise && $0.start > entry.start
-                && ($0.typed != true || entry.typed == true)
-        }
+        !entries.values.contains { $0.person == entry.person && $0.exercise == entry.exercise && $0.start > entry.start }
     }
 
     mutating func remove(_ id: UUID) {

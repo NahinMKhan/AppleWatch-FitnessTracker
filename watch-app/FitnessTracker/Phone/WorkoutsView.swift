@@ -307,16 +307,20 @@ private struct LiveWorkoutDetail: View {
     @ObservedObject private var sync = RecordingSync.shared
     @Environment(\.dismiss) private var dismiss
     @State private var editing: LiveWorkoutStatus.SetSummary?
+    @State private var seen: LiveWorkoutStatus?
 
     private var status: LiveWorkoutStatus {
-        guard let latest = sync.liveWorkout, latest.workout == initial.workout else { return initial }
-        return latest
+        var last = seen ?? initial
+        guard let latest = sync.liveWorkout else { return last }
+        if latest.workout == initial.workout { return latest }
+        last.phase = .ended         // the watch is on to the next workout
+        return last
     }
 
     var body: some View {
         NavigationStack {
             TimelineView(.periodic(from: .now, by: 1)) { timeline in
-                let stale = status.age(at: timeline.date) > LiveWorkoutStatus.stale
+                let stale = status.phase != .ended && status.age(at: timeline.date) > LiveWorkoutStatus.stale
                 ScrollView {
                     VStack(alignment: .leading, spacing: 24) {
                         LiveSetHeading(status: status, now: timeline.date, stale: stale)
@@ -353,6 +357,9 @@ private struct LiveWorkoutDetail: View {
             }
             .sheet(item: $editing) { set in
                 LiveSetEditor(workout: initial.workout, set: set, names: names)
+            }
+            .onChange(of: sync.liveWorkout) { _, latest in
+                if let latest, latest.workout == initial.workout { seen = latest }
             }
         }
     }
@@ -1011,7 +1018,7 @@ private struct ManualWorkoutView: View {
                     .disabled(!workout.sets.allSatisfy(\.valid))
             }
         }
-        .onChange(of: workout.sets) { workout.touch() }
+        .onChange(of: workout.sets) { old, _ in workout.touch(before: old) }
         .onChange(of: workout) { store.draft = workout.isEmpty ? nil : workout }
         .alert("Workout couldn’t be saved", isPresented: $saveFailed) {
             Button("OK") {}
@@ -1019,7 +1026,7 @@ private struct ManualWorkoutView: View {
     }
 
     private func save() {
-        let entries = workout.entries(person: store.typist)
+        let entries = workout.entries()
         if let first = entries.first, store.saveManualWorkout(entries) {
             store.draft = nil
             finish(first.id)

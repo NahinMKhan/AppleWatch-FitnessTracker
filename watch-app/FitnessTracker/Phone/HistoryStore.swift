@@ -64,11 +64,6 @@ final class HistoryStore: ObservableObject {
 
     func isMine(_ workout: WorkoutEntry) -> Bool { me.contains(workout.sets[0].person) }
 
-    /// Who a workout typed in here belongs to.
-    var typist: String {
-        workouts.first { isMine($0) && $0.sets[0].person != Lifters.phone }?.sets[0].person ?? Lifters.phone
-    }
-
     /// Workouts of a lifter nobody was asked about yet, newest first.
     var strangers: [WorkoutEntry] {
         guard let person = lifters.unknown(in: history) else { return [] }

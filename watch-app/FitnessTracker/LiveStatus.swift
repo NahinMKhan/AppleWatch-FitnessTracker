@@ -26,7 +26,7 @@ struct LiveWorkoutStatus: Codable, Identifiable, Equatable {
     static let heartbeat = 60.0, stale = 150.0, gone = 600.0
 
     let workout: UUID
-    let phase: Phase
+    var phase: Phase
     let exercise: String?
     let reps: Int
     let since: Date?
