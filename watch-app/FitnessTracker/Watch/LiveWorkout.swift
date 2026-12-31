@@ -432,7 +432,11 @@ final class LiveWorkout: ObservableObject {
 
     /// Tells the phone what is new, and now and then that nothing is.
     func publishToPhone(force: Bool = false) {
-        guard settled, phase != .starting else { return }
+        guard settled, phase != .starting else {
+            // Too early to speak of a workout, but a rest time set on the phone can be confirmed.
+            if force { RecordingSync.shared.publishLive(nil, keep: true) }
+            return
+        }
         let usual = eachSide
         let otherArm = live.otherArm && log.sets.last.map(isEachSide) == true
         let state: LiveWorkoutStatus.Phase

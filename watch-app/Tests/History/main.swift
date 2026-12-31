@@ -224,6 +224,11 @@ late.chosenStart = base.addingTimeInterval(-day)
 precondition(late.minutes == 45)
 late.changed = base.addingTimeInterval(3 * 60)
 precondition(late.minutes == 60)
+late.chosenStart = base.addingTimeInterval(-20 * 60)
+late.changed = base.addingTimeInterval(200 * 60)
+precondition(late.minutes == 220)
+late.chosenStart = base; late.changed = base
+precondition(late.minutes == 1)
 let sameTyped = try JSONDecoder().decode(TypedWorkout.self, from: JSONEncoder().encode(typed))
 precondition(sameTyped == typed)
 // The watch doesn't know it, so a correction of the watch's own last set still counts.
@@ -276,4 +281,12 @@ precondition(status(.lifting, 1, [], at: 0).repsText == "1 rep" && Summary(id: U
 let plain = Data(#"{"id":"\#(sure.id.uuidString)","exercise":"Dips","reps":5}"#.utf8)
 let fromOlder = try JSONDecoder().decode(Summary.self, from: plain)
 precondition(fromOlder == Summary(id: sure.id, exercise: "Dips", reps: 5))
+// A screen left open keeps the sets when the watch has saved the workout or started another one.
+let during = LiveWorkoutStatus(workout: UUID(), phase: .resting, exercise: nil, reps: 0, since: nil, lastSet: sure, completedSets: [sure], updated: base)
+var over = during; over.phase = .ended
+let saved = LiveWorkoutStatus(workout: during.workout, phase: .ended, exercise: nil, reps: 0, since: nil, lastSet: nil, completedSets: [], updated: base)
+let next = LiveWorkoutStatus(workout: UUID(), phase: .ready, exercise: nil, reps: 0, since: nil, lastSet: nil, completedSets: [], updated: base)
+precondition(during.following(nil) == during && during.following(over) == over && over.following(during) == during)
+precondition(during.following(saved) == over && during.following(next) == over && saved.following(during) == during)
+
 print("Live link checks passed")

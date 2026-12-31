@@ -309,13 +309,7 @@ private struct LiveWorkoutDetail: View {
     @State private var editing: LiveWorkoutStatus.SetSummary?
     @State private var seen: LiveWorkoutStatus?
 
-    private var status: LiveWorkoutStatus {
-        var last = seen ?? initial
-        guard let latest = sync.liveWorkout else { return last }
-        if latest.workout == initial.workout { return latest }
-        last.phase = .ended         // the watch is on to the next workout
-        return last
-    }
+    private var status: LiveWorkoutStatus { (seen ?? initial).following(sync.liveWorkout) }
 
     var body: some View {
         NavigationStack {
@@ -358,9 +352,7 @@ private struct LiveWorkoutDetail: View {
             .sheet(item: $editing) { set in
                 LiveSetEditor(workout: initial.workout, set: set, names: names)
             }
-            .onChange(of: sync.liveWorkout) { _, latest in
-                if let latest, latest.workout == initial.workout { seen = latest }
-            }
+            .onChange(of: sync.liveWorkout) { seen = status }
         }
     }
 

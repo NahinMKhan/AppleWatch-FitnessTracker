@@ -42,6 +42,16 @@ struct LiveWorkoutStatus: Codable, Identifiable, Equatable {
 
     func age(at date: Date = Date()) -> TimeInterval { date.timeIntervalSince(updated) }
 
+    /// For a screen that stays open on one workout. Once it is saved, the watch forgets its sets
+    /// and moves on, but what was there is still worth reading.
+    func following(_ latest: LiveWorkoutStatus?) -> LiveWorkoutStatus {
+        guard let latest else { return self }
+        if latest.workout == workout, latest.phase != .ended || !latest.sets.isEmpty { return latest }
+        var over = self
+        over.phase = .ended
+        return over
+    }
+
     enum News {
         case none
         case count      // only the set under way moved on

@@ -268,9 +268,11 @@ struct TypedWorkout: Codable, Equatable {
         if let chosenMinutes { return chosenMinutes }
         let typing = max(1, Int(changed.timeIntervalSince(opened) / 60))
         guard let chosenStart else { return min(600, typing) }
-        let since = Int(changed.timeIntervalSince(chosenStart) / 60)
+        if chosenStart <= changed, opened.timeIntervalSince(chosenStart) <= 3 * 60 * 60 {
+            return min(600, max(1, Int(changed.timeIntervalSince(chosenStart) / 60)))
+        }
         // Typed in long afterwards, only the person knows. An hour is a start.
-        return (1...180).contains(since) ? since : typing < 10 ? 60 : min(600, typing)
+        return typing < 10 ? 60 : min(600, typing)
     }
 
     /// The clock starts with the first entry, not with an empty form. Finishing it

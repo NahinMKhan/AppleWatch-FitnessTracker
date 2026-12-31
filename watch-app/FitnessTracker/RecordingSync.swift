@@ -113,16 +113,15 @@ final class RecordingSync: NSObject, ObservableObject, WCSessionDelegate {
 
     /// A message shows up at once but wakes the iPhone app. What it should still find when it
     /// opens later is also kept for it.
-    func publishLive(_ status: LiveWorkoutStatus, keep: Bool) {
-        guard WCSession.isSupported(), WCSession.default.activationState == .activated,
-              let data = try? JSONEncoder().encode(status) else { return }
+    func publishLive(_ status: LiveWorkoutStatus?, keep: Bool) {
+        guard WCSession.isSupported(), WCSession.default.activationState == .activated else { return }
         let session = WCSession.default
         let defaults = UserDefaults.standard
-        let payload: [String: Any] = [
-            "liveWorkout": data,
+        var payload: [String: Any] = [
             "watchDefaultRest": defaults.object(forKey: "restTarget") as? Int ?? 90,
             "watchRestRevision": defaults.double(forKey: "phoneRestRevision")
         ]
+        payload["liveWorkout"] = status.flatMap { try? JSONEncoder().encode($0) } ?? session.applicationContext["liveWorkout"] as? Data
         if keep { try? session.updateApplicationContext(payload) }
         if session.isReachable { session.sendMessage(payload, replyHandler: nil, errorHandler: nil) }
     }
@@ -229,8 +228,7 @@ final class RecordingSync: NSObject, ObservableObject, WCSessionDelegate {
     @Published private(set) var liveWorkout: LiveWorkoutStatus?
 
     private func receiveLive(_ payload: [String: Any]) {
-        guard let data = payload["liveWorkout"] as? Data,
-              let status = try? JSONDecoder().decode(LiveWorkoutStatus.self, from: data) else { return }
+        let status = (payload["liveWorkout"] as? Data).flatMap { try? JSONDecoder().decode(LiveWorkoutStatus.self, from: $0) }
         let watchRest = payload["watchDefaultRest"] as? Int
         let revision = payload["watchRestRevision"] as? Double
         DispatchQueue.main.async {
@@ -239,6 +237,7 @@ final class RecordingSync: NSObject, ObservableObject, WCSessionDelegate {
                 defaults.set(watchRest, forKey: "phoneDefaultRest")
                 defaults.set(revision, forKey: "confirmedRestRevision")
             }
+            guard let status else { return }
             if let previous = self.liveWorkout, previous.updated >= status.updated { return }
             self.liveWorkout = status
             // Not from a view: iOS may wake the app for this without showing one.
