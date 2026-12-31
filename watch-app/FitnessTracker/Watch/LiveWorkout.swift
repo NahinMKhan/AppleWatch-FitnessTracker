@@ -1,4 +1,5 @@
 import Combine
+import CoreMotion
 import Foundation
 import HealthKit
 import WatchKit
@@ -60,6 +61,8 @@ final class LiveWorkout: ObservableObject {
     private var lastFound: UUID?
     private var told: LiveWorkoutStatus?        // what the phone heard last
     private var settled = false                 // no crashed workout is about to come back
+    private var stillHere: Date?                // when someone said they are still training
+    private var writing: Task<Void, Never>?     // the save under way
 
     private var defaults: UserDefaults { .standard }
     private var saveToHealth: Bool { defaults.object(forKey: "saveToHealth") as? Bool ?? true }
@@ -80,6 +83,10 @@ final class LiveWorkout: ObservableObject {
         }
         Alerts.shared.onAnswer = { [weak self] in self?.rename($0, to: $1) }
         Alerts.shared.onEnd = { [weak self] in self?.end() }
+        Alerts.shared.onKeepGoing = { [weak self] in
+            self?.stillHere = Date()
+            Alerts.shared.stillLifting()
+        }
     }
 
     // MARK: Workout
@@ -100,7 +107,7 @@ final class LiveWorkout: ObservableObject {
                 let allowed = try await HealthSession.authorize(store, saving: saveToHealth)
                 guard attempt == id, phase == .starting else { return }
                 guard allowed else {
-                    fail("Allow Workouts for FitnessTracker in Health settings to track with your wrist down.")
+                    fail("Tracking needs your permission. On your iPhone, open Health, tap your picture, then Apps, then FitnessTracker, and turn on Workouts.")
                     return
                 }
                 await Alerts.shared.authorize()
@@ -153,13 +160,19 @@ final class LiveWorkout: ObservableObject {
                 // Another app took over the workout. Keep every set found so far.
                 if self.phase == .running {
                     self.end()
-                    self.message = "Another workout started, so this one ended. Your sets are here."
+                    self.message = "Another workout started, so this one ended. Your sets are kept."
+                    if WKApplication.shared().applicationState != .active { Alerts.shared.stopped() }
                 } else {
                     self.cancelStart()
                 }
             case .failed(let reason):
-                if self.phase == .running { self.end() } else { self.cancelStart() }
-                self.message = reason
+                self.diary?.event("session failed: " + reason)
+                if self.phase == .running {
+                    self.end()
+                    self.message = "The workout stopped. Your sets are kept."
+                } else if self.phase == .starting {
+                    self.fail("The workout didn’t start. Try again.")
+                }
             }
         }
     }
@@ -167,6 +180,11 @@ final class LiveWorkout: ObservableObject {
     private func fail(_ reason: String) {
         cancelStart()
         message = reason
+    }
+
+    /// Leaving while a permission question is open. Once the session was asked to start, it still will.
+    func leftWhileStarting() {
+        if phase == .starting, health == nil { fail("The workout didn’t start. Tap Start workout again.") }
     }
 
     func cancelStart() {
@@ -201,6 +219,8 @@ final class LiveWorkout: ObservableObject {
         endedAt = nil
         saved = nil
         savedSetIDs = []
+        stillHere = nil
+        Alerts.shared.clear()
         WKInterfaceDevice.current().play(.start)
         if resuming {
             startedAt = health?.startDate ?? log.sets.first?.start ?? Date()
@@ -224,7 +244,10 @@ final class LiveWorkout: ObservableObject {
         }, failed: { [weak self] reason in
             Task { @MainActor in
                 self?.diary?.event("motion error: " + reason)
-                if self?.blindSince == nil { self?.message = reason }     // later ones are on the screen already
+                // Without motion the screen says so in a few seconds. Only a missing permission needs more.
+                if CMSensorRecorder.authorizationStatus() == .denied {
+                    self?.message = "FitnessTracker can’t read motion. Turn it on in Settings, under Privacy & Security, Motion & Fitness."
+                }
             }
         })
         watchForQuiet()
@@ -346,16 +369,17 @@ final class LiveWorkout: ObservableObject {
                 let cut = self.live.start == nil ? nil : self.blindSince
                 guard self.live.start == nil || cut != nil,
                       let last = cut ?? self.log.sets.last?.end ?? self.startedAt else { asked = false; continue }
-                let quiet = -last.timeIntervalSinceNow / 60
+                let quiet = -max(last, self.stillHere ?? last).timeIntervalSinceNow / 60
                 if quiet < Self.quietMinutes { asked = false }
                 if quiet >= Self.quietMinutes && !asked {
                     asked = true
-                    Alerts.shared.askToEnd(minutes: Int(Self.quietMinutes))
-                    tap(.check)
+                    // No taps of its own. Two would mean a name to check, and there is none.
+                    Alerts.shared.askToEnd(minutes: Int(-last.timeIntervalSinceNow / 60))
                 }
                 if quiet >= 2 * Self.quietMinutes {
                     self.end(at: cut ?? self.log.sets.last?.end)
-                    // Ending cancels this task, so save in another.
+                    self.saveInBackground()
+                    // Ending cancels this task, so wait in another.
                     Task {
                         await self.save()
                         if self.message == nil { self.message = "You stopped lifting, so the workout ended by itself." }
@@ -505,8 +529,8 @@ final class LiveWorkout: ObservableObject {
     func suggestions(for set: LoggedSet) -> [String] { set.alternatives(known: recorder.done) }
 
     /// What this set of the exercise was in the workout before.
-    func lastTime(_ name: String, set number: Int, unit: Bool = true) -> String? {
-        PastSet.lastTime(recorder.past[name] ?? [], set: number, unit: unit)
+    func lastTime(_ name: String, set number: Int, unit: Bool = true, lead: String = "Last time") -> String? {
+        PastSet.lastTime(recorder.past[name] ?? [], set: number, unit: unit, lead: lead)
     }
 
     /// Exercises from earlier workouts, most frequent first.
@@ -543,12 +567,20 @@ final class LiveWorkout: ObservableObject {
     }
 
     func remove(_ id: UUID) {
+        let last = id == log.sets.last?.id
         if let set = log[id] { recorder.memory.forget(features: set.detected.features) }
         if id == lastFound { stream?.forgetLast() }
         log.remove(id)
         Drafts.remove(id)
         stream?.memory = recorder.memory
         Alerts.shared.answered(id)
+        // The rest goes on from the set before, if there is one.
+        if last, phase == .running, liveStart == nil {
+            restAlert?.cancel()
+            restStart = nil
+            restOver = false
+            if let end = log.sets.last?.end { beginRest(from: end) }
+        }
     }
 
     /// For exercises that keep the wrist still. Repeats the last one added this way.
@@ -558,6 +590,7 @@ final class LiveWorkout: ObservableObject {
         let set = LoggedSet(byHand: name, reps: last?.reps ?? 10, load: last?.load ?? recorder.load(for: name), at: endedAt ?? Date())
         log.add(set, earlier: nil)
         store(set.id)
+        Alerts.shared.stillLifting()
         if phase == .running { beginRest(from: set.end) }
         return set.id
     }
@@ -580,11 +613,34 @@ final class LiveWorkout: ObservableObject {
         publishToPhone()        // with the set that was still open
         let run = health, end = endedAt!
         stopping = Task { await run?.stop(at: end) }
+        // Ended from a notification, there is no summary to leave and so nothing that would save it.
+        if WKApplication.shared().applicationState == .background { saveInBackground() }
+    }
+
+    func forgetSaved() { saved = nil }
+
+    /// Asks the system for the time to finish, also when a save has begun already.
+    func saveInBackground() {
+        ProcessInfo.processInfo.performExpiringActivity(withReason: "Save workout") { expired in
+            guard !expired else { return }
+            let done = DispatchSemaphore(value: 0)
+            Task { @MainActor in await LiveWorkout.shared.save(); done.signal() }
+            done.wait()
+        }
+    }
+
+    /// Whoever calls this during a save waits for that one.
+    func save() async {
+        if let writing { return await writing.value }
+        let task = Task { await write() }
+        writing = task
+        await task.value
+        writing = nil
     }
 
     /// Writes each set through the same CSV and phone sync used by Data Collection.
-    func save() async {
-        guard phase == .summary, !saving else { return }
+    private func write() async {
+        guard phase == .summary else { return }
         saving = true
         defer { saving = false }
         await stopping?.value

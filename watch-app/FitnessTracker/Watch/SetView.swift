@@ -62,16 +62,10 @@ struct SetView: View {
         .onChange(of: phase) { _, phase in
             if phase == .background {
                 recorder.cancelStart()
-                live.cancelStart()
+                live.leftWhileStarting()
+                live.forgetSaved()
                 // Nobody should lose a workout by forgetting to press Save.
-                if live.phase == .summary && !live.log.sets.isEmpty {
-                    ProcessInfo.processInfo.performExpiringActivity(withReason: "Save workout") { expired in
-                        guard !expired else { return }
-                        let done = DispatchSemaphore(value: 0)
-                        Task { @MainActor in await LiveWorkout.shared.save(); done.signal() }
-                        done.wait()
-                    }
-                }
+                if live.phase == .summary { live.saveInBackground() }
             }
             if phase == .active { RecordingSync.shared.sendPending() }
         }
@@ -100,21 +94,22 @@ struct SetView: View {
         if automatic { workoutHome } else { collectionHome }
     }
 
-    /// Turning the Crown does nothing here, so a bump cannot change the mode.
     private var workoutHome: some View {
-        VStack(spacing: 8) {
-            Image(systemName: "figure.strengthtraining.traditional").font(.title).foregroundStyle(.green)
-            Text(live.saved.map { $0 == 1 ? "1 set saved" : "\($0) sets saved" } ?? "Ready to lift")
-                .font(.system(.title3, design: .rounded, weight: .bold))
-            ActionButton(title: "Start workout", icon: "play.fill") { live.start(heartRate: heartRate) }
-            HStack(spacing: 6) {
-                Button { automatic = false } label: { pill(Text("Data Collection")) }
-                Button { sheet = .workout } label: { pill(Image(systemName: "ellipsis"), width: 44) }
-                    .accessibilityLabel("Settings")
+        NavigationStack {
+            VStack(spacing: 8) {
+                Image(systemName: "figure.strengthtraining.traditional").font(.largeTitle).foregroundStyle(.green)
+                Text(live.saved.map { $0 == 1 ? "1 set saved" : "\($0) sets saved" } ?? "Ready to lift")
+                    .font(.system(.title3, design: .rounded, weight: .bold))
+                ActionButton(title: "Start workout", icon: "play.fill") { live.start(heartRate: heartRate) }
+                    .padding(.top, 6)
             }
-            .buttonStyle(.plain)
+            .padding(.horizontal, 8)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Settings", systemImage: "gearshape") { sheet = .workout }
+                }
+            }
         }
-        .padding(.horizontal, 8)
     }
 
     private func pill(_ content: some View, width: CGFloat? = nil) -> some View {
@@ -301,13 +296,26 @@ extension View {
         listRowBackground(RoundedRectangle(cornerRadius: 16).fill(RecorderStyle.surface))
     }
 
-    func recorderControl(selected: Bool = false, fill: Color = .white) -> some View {
-        self
+    func recorderControl(selected: Bool = false, fill: Color = .white, padding: CGFloat = 9, ink: Color = .white) -> some View {
+        modifier(RecorderControl(selected: selected, fill: fill, padding: padding, ink: ink))
+    }
+}
+
+/// With the wrist down nobody can tap, so buttons lose their surface and only what they say stays.
+private struct RecorderControl: ViewModifier {
+    let selected: Bool
+    let fill: Color
+    let padding: CGFloat
+    let ink: Color
+    @Environment(\.isLuminanceReduced) private var dimmed
+
+    func body(content: Content) -> some View {
+        content
             .font(.subheadline.weight(.medium))
-            .foregroundStyle(selected ? .black : .white)
-            .padding(.horizontal, 9)
+            .foregroundStyle(!selected ? ink : dimmed ? fill : .black)
+            .padding(.horizontal, padding)
             .padding(.vertical, 5)
             .frame(maxWidth: .infinity, minHeight: 38)
-            .background(selected ? fill : RecorderStyle.surface, in: Capsule())
+            .background(dimmed ? .clear : selected ? fill : RecorderStyle.surface, in: Capsule())
     }
 }

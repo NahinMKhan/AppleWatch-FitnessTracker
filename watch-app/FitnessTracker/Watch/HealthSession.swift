@@ -112,8 +112,8 @@ extension HealthSession: HKWorkoutSessionDelegate {
     }
 
     nonisolated func workoutSession(_ workoutSession: HKWorkoutSession, didFailWithError error: Error) {
-        let reason = error.localizedDescription
-        Task { @MainActor in self.onEvent?(.failed(reason)) }
+        let replaced = (error as? HKError)?.code == .errorAnotherWorkoutSessionStarted, reason = error.localizedDescription
+        Task { @MainActor in self.onEvent?(replaced ? .ended : .failed(reason)) }
     }
 }
 

@@ -89,9 +89,9 @@ struct PastSet: Codable, Equatable {
     }
 
     /// The same set as it was done last time, or how many sets there were.
-    static func lastTime(_ past: [PastSet], set number: Int, unit: Bool = true) -> String? {
+    static func lastTime(_ past: [PastSet], set number: Int, unit: Bool = true, lead: String = "Last time") -> String? {
         guard !past.isEmpty else { return nil }
-        if number <= past.count { return "Last time \(past[number - 1].text(unit: unit))" }
+        if number <= past.count { return "\(lead) \(past[number - 1].text(unit: unit))" }
         return past.count == 1 ? "Last time 1 set" : "Last time \(past.count) sets"
     }
 }
@@ -151,7 +151,7 @@ struct SetLog {
             sets[i].load = nil
             // No weight entered for a bodyweight exercise says nothing about one that needs weight.
             let empty = old?.weight == 0 && Exercises.bodyweight.contains(sets[i].before ?? "")
-            sets[i].load = typed ?? load(for: name, earlier: earlier) ?? (sets[i].confirmed && !empty ? old : nil)
+            sets[i].load = typed ?? load(for: name, earlier: earlier) ?? (sets[i].confirmed && !empty && !sets[i].byHand ? old : nil)
         }
         sets[i].confirmed = true
     }

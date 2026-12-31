@@ -350,6 +350,9 @@ today.setReps(-3, for: second.id); precondition(today[second.id]!.reps == 0)
 today.remove(second.id); precondition(today[second.id] == nil && today.sets.count == 3)
 var hand = SetLog([LoggedSet(byHand: "Leg Press", reps: 12, load: nil, at: .now), LoggedSet(byHand: "Leg Press", reps: 10, load: nil, at: .now)])
 precondition(hand.unchecked == 0 && hand.setLoad(Load(weight: 270), for: hand.sets[1].id).count == 2 && hand.sets[0].load?.weight == 270)
+// Leg curls don't take over the weight of the leg press, unless it was typed for that very set.
+hand.rename(hand.sets[0].id, to: "Leg Curls", earlier: nil); precondition(hand.sets[0].load == nil)
+hand.rename(hand.sets[1].id, to: "Leg Curls", earlier: Load(weight: 90)); precondition(hand.sets[1].load == Load(weight: 270))
 // One answer settles a similar set but not a different one.
 var pair = SetLog()
 let names2 = ["Lat Rows", "Lat Pulldowns"], split = [log2(0.5), log2(0.5)].map { $0 * 0.6 }
@@ -447,6 +450,7 @@ typed.add(found([("Dips", 0.4)], at: 200), earlier: nil)
 let past = typed.past
 precondition(past.keys.sorted() == ["Bicep Curl"] && past["Bicep Curl"]! == [PastSet(reps: 8, pounds: 32.5), PastSet(reps: 9, pounds: 32.5)])
 precondition(PastSet.lastTime(past["Bicep Curl"]!, set: 2) == "Last time 9 × 32.5 lb" && PastSet.lastTime([], set: 1) == nil)
+precondition(PastSet.lastTime(past["Bicep Curl"]!, set: 2, lead: "Next:") == "Next: 9 × 32.5 lb")
 precondition(PastSet.lastTime(past["Bicep Curl"]!, set: 3) == "Last time 2 sets" && PastSet(reps: 12, pounds: 0).text() == "12 reps")
 print("Set log checks passed")
 

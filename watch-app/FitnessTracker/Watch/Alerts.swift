@@ -27,18 +27,20 @@ enum Taps: Int {
 }
 
 /// Notifications for when the watch shows something other than this app.
-/// Inside the app the workout screen asks the same thing.
+/// The workout screen asks the same things, except whether someone is still training.
 @MainActor
 final class Alerts: NSObject {
     static let shared = Alerts()
     var onAnswer: ((UUID, String) -> Void)?
     var onEnd: (() -> Void)?
+    var onKeepGoing: (() -> Void)?
 
     private let center = UNUserNotificationCenter.current()
     private static let end = "end"
     private var asked: UUID?
     private let ending = UNNotificationCategory(
-        identifier: Alerts.end, actions: [UNNotificationAction(identifier: Alerts.end, title: "End workout")], intentIdentifiers: [])
+        identifier: Alerts.end, actions: [UNNotificationAction(identifier: "keep", title: "Keep going"),
+                                          UNNotificationAction(identifier: Alerts.end, title: "End workout")], intentIdentifiers: [])
 
     func activate() { center.delegate = self }
 
@@ -52,7 +54,7 @@ final class Alerts: NSObject {
         asked = set.id
         let content = UNMutableNotificationContent()
         content.title = set.title
-        content.body = "\(set.reps) reps · tap to check"
+        content.body = "\(set.reps == 1 ? "1 rep" : "\(set.reps) reps"). Tap the right name."
         content.sound = .default
         content.categoryIdentifier = category
         content.userInfo = ["set": set.id.uuidString]
@@ -66,7 +68,7 @@ final class Alerts: NSObject {
         content.body = "No sets for \(minutes) minutes."
         content.sound = .default
         content.categoryIdentifier = Self.end
-        center.add(UNNotificationRequest(identifier: Self.end, content: content, trigger: Taps.check.after))
+        center.add(UNNotificationRequest(identifier: Self.end, content: content, trigger: nil))
     }
 
     func blind() {
@@ -79,9 +81,18 @@ final class Alerts: NSObject {
 
     func seeing() { remove("blind") }
 
+    /// The app may be behind the one that took over.
+    func stopped() {
+        let content = UNMutableNotificationContent()
+        content.title = "Tracking stopped"
+        content.body = "Another workout started on this watch. Your sets are kept."
+        content.sound = .default
+        center.add(UNNotificationRequest(identifier: "stopped", content: content, trigger: nil))
+    }
+
     func clear() {
         asked = nil
-        remove("check", Self.end, "blind")
+        remove("check", Self.end, "blind", "stopped")
     }
 
     /// The question stays until it is answered, even when more sets follow.
@@ -103,15 +114,21 @@ final class Alerts: NSObject {
 extension Alerts: UNUserNotificationCenterDelegate {
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
                                             willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
-        await MainActor.run { WKApplication.shared().applicationState == .active ? [] : [.banner, .sound] }
+        let id = notification.request.identifier
+        return await MainActor.run {
+            // With the arm down the app is inactive but still on screen, where a banner would cover its own question.
+            let state = WKApplication.shared().applicationState
+            let shown = id == "check" ? state != .background : id == "blind" && state == .active
+            return shown ? [] : [.banner, .sound]
+        }
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
                                             didReceive response: UNNotificationResponse) async {
-        let action = response.actionIdentifier
+        let action = response.actionIdentifier, about = response.notification.request.identifier
         let set = (response.notification.request.content.userInfo["set"] as? String).flatMap(UUID.init)
         await MainActor.run {
-            if action == Self.end { onEnd?() }
+            if action == Self.end { onEnd?() } else if about == Self.end { onKeepGoing?() }
             if let set, action.hasPrefix("name:") { onAnswer?(set, String(action.dropFirst(5))) }
         }
     }

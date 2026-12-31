@@ -448,7 +448,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				PRODUCT_BUNDLE_IDENTIFIER = com.nahinmkhan.FitnessTracker.watchkitapp;
 				INFOPLIST_KEY_WKCompanionAppBundleIdentifier = com.nahinmkhan.FitnessTracker;
-				INFOPLIST_KEY_NSMotionUsageDescription = "Record wrist acceleration and rotation during labeled exercise sets.";
+				INFOPLIST_KEY_NSMotionUsageDescription = "Find your sets, name the exercise and count your reps.";
 				INFOPLIST_KEY_WKApplication = YES;
 				SKIP_INSTALL = YES;
 			};
@@ -470,7 +470,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				PRODUCT_BUNDLE_IDENTIFIER = com.nahinmkhan.FitnessTracker.watchkitapp;
 				INFOPLIST_KEY_WKCompanionAppBundleIdentifier = com.nahinmkhan.FitnessTracker;
-				INFOPLIST_KEY_NSMotionUsageDescription = "Record wrist acceleration and rotation during labeled exercise sets.";
+				INFOPLIST_KEY_NSMotionUsageDescription = "Find your sets, name the exercise and count your reps.";
 				INFOPLIST_KEY_WKApplication = YES;
 				SKIP_INSTALL = YES;
 			};
