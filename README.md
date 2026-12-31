@@ -47,19 +47,18 @@ Pressing the Crown leaves the app. It does not confirm a selection.
    reps in the set are included. The count can change by a rep as the rhythm
    becomes clear.
 3. Stop. About five seconds after the last rep the set is logged and rest starts
-   timing. Tap the rest time to change the alert for that exercise. **… → Rest alert**
-   sets it for all others.
-4. Swipe right and tap **End workout**. Check the sets, then tap **Save workout**.
+   timing. Tap the rest time to change the alert for that exercise. **Settings → Rest alert**
+   (the gear on the start screen) sets it for all others.
+4. Swipe right and tap **End**. Check the sets, then tap **✓** to save. Swiping left shows what's playing.
 
 Nothing between start and end needs a tap. While resting you can correct a set:
 
 - **−** and **+** change the reps. An orange "or 9?" means the watch was torn between two
-  counts, usually because the first or last movement may not have been a rep.
-- Under the name and weight are two other likely names, the likelier one first. Tap one to
-  switch. The old name then comes first, so another tap switches back. Tap the name itself
-  for the full list.
-- **Last time** shows the reps and weight of the same set in your previous workout, while
-  resting for the next set and while lifting. Sets still marked **?** when you saved, and
+  counts, usually because the first or last movement may not have been a rep. Tap the number to
+  take the other one. Otherwise a tap on it opens a dial.
+- Tap the name to change it. The likely names come first, and one tap picks.
+- **Last time** shows the reps and weight of the same set in your previous workout while
+  lifting, and **Next** shows it for the coming set while resting. Sets still marked **?** when you saved, and
   later changes on the iPhone, are not included.
 
 The strong taps differ, so you don't need to look:
@@ -71,12 +70,15 @@ The strong taps differ, so you don't need to look:
 | Three | Rest is over |
 | Four | Tracking stopped. Look at the watch |
 
+You can feel each of them under **Settings → Try the taps**.
+
 The same question isn't tapped twice in a row, because one answer usually settles both
 sets. An unanswered guess stays in your workout with a **?**. You can settle it in the
 summary or later on the iPhone. Every name you pick, confirm or correct teaches the
 watch how you perform that exercise. Names you leave alone never do.
 
-- **Weight** can't be sensed, so the watch reuses your last weight for each lift.
+- **Weight** can't be sensed, so the watch reuses your last weight for each lift. While it says
+  **Add weight** in green, one entry fills every set of that exercise.
 - **Each side** is for one arm at a time, when the other arm does the same reps. The reps are
   shown as "10 a side" and count twice in the totals. Your choice is remembered for the next
   sets of that exercise. After rows, kickbacks and similar lifts the watch often notices the
@@ -88,13 +90,13 @@ watch how you perform that exercise. Names you leave alone never do.
 - **Other wrist?** If you lend the watch to someone who wears it on the other arm, swipe right
   and tap **Left wrist** to change it. An orange hint reminds you after a few minutes.
 - **Not tracking** means the motion sensors stopped. The app keeps restarting them.
-- **Leg press** and other lifts that keep the wrist still are added with **Add a set**.
+- **Leg press** and other lifts that keep the wrist still are added with **Add set**, one swipe to the right.
 - **Heavy sets** of two or three reps are usually logged. Singles usually have to be added.
 - **Forgot to stop?** The watch asks after 15 quiet minutes. After 30 it ends and saves
-  the workout with the time of your last set.
+  the workout with the time of your last set. **Keep going** starts the wait again.
 - **Crashes** don't lose sets. Finished sets are kept on disk until you save.
 
-Under **…** you can turn on a light tap for every rep, or turn off **Save to Apple
+In **Settings** you can turn on a light tap for every rep, or turn off **Save to Apple
 Health**. Heart rate recording for CSVs disables the taps for reps.
 
 The network knows 28 exercises. How your forearm is turned also tells hammer and reverse
@@ -108,9 +110,10 @@ still, such as leg press, can't be detected.
 ## iPhone
 
 **Home** lists every workout with its sets, total weight and records. Tap a set
-to fix its name, reps or weight, or add a set you missed. Swipe a set marked **?** right if
-its name is correct, or left to delete it. Name fixes are sent back to
-the watch, which learns from them.
+to fix its name, reps or weight, or add a set you missed. A weight also fills the exercise's other
+sets without one, and a new name can go to all of them. **Confirm** beside a name marked **?** says
+the guess was right. Swipe a set left to delete it. Names you change or confirm are sent back to
+the watch, which learns from them. Typing a weight confirms nothing.
 
 During a workout on the watch, Home shows the current exercise, reps and rest, and you can
 fix finished sets there. If you open the iPhone app during the workout, the lock screen shows
@@ -120,10 +123,10 @@ it too. The watch reports changes at once and otherwise once a minute.
 save it, also when the app closes.
 
 **Profile** has your training time and, under **Exercise progress**, a chart of top weight, most
-reps or total weight for each exercise. The watch gives each lifter an ID, and a new one after its
+reps or volume for each exercise. The watch gives each lifter an ID, and a new one after its
 app was installed again. The iPhone asks whose workouts they are. Tap your name to change the answer.
 
-The **waveform button** on Home opens the recordings, the raw motion files. Exports include your
+**Profile → Recording exports** has the raw motion files. Exports include your
 corrections. **Whole workouts** has everything the watch recorded, including sets it missed, with a
 log of how the sensors behaved. Share one if tracking went wrong.
 Deleting the files there keeps your history. The watch removes its own copy 30 days
@@ -131,7 +134,7 @@ after the phone confirms receiving it.
 
 ## Teach the watch
 
-Open **… → My exercises** to add a new name. In a hands-free workout, pick that
+Open **Settings → My exercises** to add a new name. In a hands-free workout, pick that
 name for a set to teach it. Or select it in Data Collection, record a set of at
 least 10 seconds, check the reps, switch on **Teach watch** and save.
 
@@ -143,6 +146,8 @@ learning, preserving names and workouts. Saved workout CSVs including custom nam
 and raw motion still transfer to the paired phone.
 
 ## Data Collection
+
+Open it under **Settings → Advanced**. The arrow beside the weight leads back.
 
 1. Open the iPhone app once. On the watch, tap **Set 1 …** to see the
    session and participant. The first session is created automatically.
@@ -177,7 +182,7 @@ and raw motion still transfer to the paired phone.
 5. The set number advances per exercise. The session menu shows rest since
    the last saved lift ended. Time spent reviewing counts toward rest.
    Rest and Walking intervals don't reset it.
-6. On the phone, the waveform button on Home groups files by session. Tap a recording, **Export**
+6. On the phone, **Profile → Recording exports** groups files by session. Tap a recording, **Export**
    beside a session, or **Export all**, then AirDrop to your Mac. Keep the
    original CSVs in `data/raw/`. The set menu shows pending deliveries
    and offers retry or resend. Existing watch CSVs also sync.
