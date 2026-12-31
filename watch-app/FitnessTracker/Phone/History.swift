@@ -187,7 +187,7 @@ struct WorkoutHighlights {
 /// How one exercise went in one workout.
 struct ProgressPoint: Identifiable, Equatable {
     let date: Date
-    let weight: Double              // heaviest set, in pounds
+    let weight: Double?             // heaviest set, in pounds. 0 is bodyweight, nil is not entered
     let reps: Int                   // most repetitions in one set
     let volume: Double
     var id: Date { date }
@@ -395,7 +395,7 @@ struct History: Codable, Equatable {
         workouts.reversed().compactMap { workout in
             let sets = workout.sets.filter { $0.exercise == exercise && ($0.reps ?? 0) > 0 }
             guard !sets.isEmpty else { return nil }
-            return ProgressPoint(date: workout.start, weight: sets.compactMap(\.pounds).max() ?? 0,
+            return ProgressPoint(date: workout.start, weight: sets.compactMap(\.pounds).max(),
                                  reps: sets.compactMap(\.reps).max() ?? 0, volume: sets.reduce(0) { $0 + $1.volume })
         }
     }
@@ -403,12 +403,13 @@ struct History: Codable, Equatable {
     /// What changed since the first workout, in pounds. In repetitions only for exercises without weight,
     /// because more repetitions with an unknown weight say little.
     static func change(of exercise: String, _ points: [ProgressPoint]) -> (amount: Double, weighted: Bool)? {
-        let known = points.filter { $0.weight > 0 }
-        if let first = known.first, let last = known.last {
-            return known.count > 1 ? (last.weight - first.weight, true) : nil
+        let known = points.filter { $0.weight != nil }
+        if known.contains(where: { $0.weight! > 0 }) {
+            return known.count > 1 ? (known.last!.weight! - known.first!.weight!, true) : nil
         }
-        guard points.count > 1, Exercises.bodyweight.contains(exercise) else { return nil }
-        return (Double(points.last!.reps - points.first!.reps), false)
+        let same = Exercises.bodyweight.contains(exercise) ? points : known
+        guard same.count > 1 else { return nil }
+        return (Double(same.last!.reps - same.first!.reps), false)
     }
 
     /// The best earlier weight, to mark new records. Nil the first time.

@@ -423,9 +423,13 @@ private struct LiveSetEditor: View {
 
     private var typedWeight: String { weight.trimmingCharacters(in: .whitespaces) }
 
+    /// As in the editor for saved workouts, clearing a number means bodyweight.
+    private var cleared: Bool { typedWeight.isEmpty && exercise == set.exercise && set.pounds != nil }
+
     private var parsedWeight: Double? {
+        if cleared { return 0 }
         // Kilograms don't fit in three decimals, so an untouched field keeps the exact weight.
-        typedWeight == Self.text(set.pounds) ? set.pounds : Double(typedWeight.replacingOccurrences(of: ",", with: "."))
+        return typedWeight == Self.text(set.pounds) ? set.pounds : Double(typedWeight.replacingOccurrences(of: ",", with: "."))
     }
 
     private var validWeight: Bool {
@@ -456,7 +460,7 @@ private struct LiveSetEditor: View {
                     }
                     HStack {
                         Text("Weight")
-                        TextField(exercise == set.exercise ? "Not set" : "From your watch", text: $weight)
+                        TextField(exercise != set.exercise ? "From your watch" : set.pounds == nil ? "Not set" : "Bodyweight", text: $weight)
                             .keyboardType(.decimalPad)
                             .multilineTextAlignment(.trailing)
                         Text("lb").foregroundStyle(Style.muted)
@@ -835,7 +839,7 @@ private struct SetEditor: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") { if others > 0 { asking = true } else { save() } }
                         .disabled(!valid)
-                        .confirmationDialog("Change all \((others + 1).formatted(.number)) sets of \(old.exercise)?", isPresented: $asking, titleVisibility: .visible) {
+                        .confirmationDialog(others == 1 ? "Change both sets of \(old.exercise)?" : "Change all \((others + 1).formatted(.number)) sets of \(old.exercise)?", isPresented: $asking, titleVisibility: .visible) {
                             Button(others == 1 ? "Both sets" : "All \((others + 1).formatted(.number)) sets") { save(all: true) }
                             Button("Only this set") { save() }
                         }
@@ -845,7 +849,7 @@ private struct SetEditor: View {
         .preferredColorScheme(.dark)
     }
 
-    private var oneArm: Bool { Exercises.oneArm(set.exercise) || set.eachSide == true }
+    private var oneArm: Bool { Exercises.oneArm(set.exercise) || old.eachSide == true || set.eachSide == true }
 
     private var valid: Bool {
         let typed = weight.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")

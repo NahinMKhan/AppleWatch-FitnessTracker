@@ -369,8 +369,8 @@ struct ProgressTab: View {
                             HStack {
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(name).font(.headline)
-                                    if let last = points.last(where: { $0.weight > 0 }) ?? points.last {
-                                        Text(last.weight > 0 ? "\(last.weight.formatted()) lb" : last.reps == 1 ? "1 rep" : "\(last.reps.formatted(.number)) reps")
+                                    if let last = points.last(where: { $0.weight != nil }) ?? points.last {
+                                        Text((last.weight ?? 0) > 0 ? "\(last.weight!.formatted()) lb" : last.reps == 1 ? "1 rep" : "\(last.reps.formatted(.number)) reps")
                                             .font(.subheadline).foregroundStyle(.secondary)
                                     }
                                 }
@@ -411,14 +411,14 @@ struct ExerciseProgress: View {
     @State private var chosen: Measure?
     @State private var selected: Date?
 
-    private var weighted: Bool { all.contains { $0.weight > 0 } }
+    private var weighted: Bool { all.contains { ($0.weight ?? 0) > 0 } }
     /// A workout without a weight is unknown, not zero.
-    private var points: [ProgressPoint] { measure == .reps ? all : all.filter { $0.weight > 0 } }
+    private var points: [ProgressPoint] { measure == .reps ? all : all.filter { $0.weight != nil } }
     private var measure: Measure { chosen ?? (weighted ? .weight : .reps) }
 
     private func value(_ p: ProgressPoint) -> Double {
         switch measure {
-        case .weight: p.weight
+        case .weight: p.weight ?? 0
         case .reps: Double(p.reps)
         case .volume: p.volume
         }

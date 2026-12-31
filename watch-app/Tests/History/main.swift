@@ -182,10 +182,12 @@ var extra = curls[3]; extra.id = UUID(); extra.exercise = "Hammer Curl"; extra.w
 precondition(edits.edit(extra, named: false) == [extra.id] && edits.entries[extra.id]!.checked)
 
 // A weight entered for the first time is no gain.
-func point(_ pounds: Double, _ reps: Int) -> ProgressPoint { ProgressPoint(date: base, weight: pounds, reps: reps, volume: 0) }
-precondition(History.change(of: "Squats", [point(0, 8), point(135, 8)]) == nil)
-precondition(History.change(of: "Squats", [point(0, 8), point(135, 8), point(0, 5), point(155, 6)])! == (20, true))
-precondition(History.change(of: "Squats", [point(0, 8), point(0, 9)]) == nil && History.change(of: "Dips", [point(0, 8), point(0, 9)])! == (1, false))
+func point(_ pounds: Double?, _ reps: Int) -> ProgressPoint { ProgressPoint(date: base, weight: pounds, reps: reps, volume: 0) }
+precondition(History.change(of: "Squats", [point(nil, 8), point(135, 8)]) == nil)
+precondition(History.change(of: "Squats", [point(nil, 8), point(135, 8), point(nil, 5), point(155, 6)])! == (20, true))
+precondition(History.change(of: "Squats", [point(nil, 8), point(nil, 9)]) == nil && History.change(of: "Dips", [point(nil, 8), point(0, 9)])! == (1, false))
+// Bodyweight is known, so going back to it shows, and so do more lunges without weight.
+precondition(History.change(of: "Dips", [point(25, 8), point(0, 12)])! == (-25, true) && History.change(of: "Lunges", [point(0, 10), point(0, 20)])! == (10, false))
 precondition(Exercises.partner(of: "Hammer Curl") == "Bicep Curl" && Exercises.partner(of: "Bicep Curl") == "Hammer Curl" && Exercises.partner(of: "Squats") == nil)
 
 // "Add set" copies the weight, but not to another exercise. A typed one stays.
