@@ -51,7 +51,7 @@ reps are clear, steady or slow, or when they repeat the previous exercise.
 - **It's on the other wrist.** A resting arm hangs down. If it seems to point up for a
   while, the app asks whether the watch changed wrists.
 - **A set is missed anyway.** The whole workout's motion is kept, so a missed set can be
-  studied later. You find it on the iPhone under **… → Recordings → Whole workouts**.
+  studied later. You find it on the iPhone behind the waveform button on Home, under **Whole workouts**.
 
 ## Inside the network
 

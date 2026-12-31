@@ -4,22 +4,16 @@ import SwiftUI
 struct ProfileView: View {
     @ObservedObject var store: HistoryStore
     @Binding var displayName: String
-    @Binding var participant: String?
-    let profilePerson: String?
 
     @State private var editing = false
     @State private var nameDraft = ""
-    @State private var participantDraft: String?
+    @State private var peopleDraft: Set<String> = []
     @State private var weeks = 4
     @State private var showingProgress = false
     @State private var showingRecordings = false
     @State private var showingSettings = false
 
-    private var workouts: [WorkoutEntry] {
-        store.workouts.filter {
-            $0.sets[0].person == profilePerson || $0.sets[0].person == Style.phonePerson
-        }
-    }
+    private var workouts: [WorkoutEntry] { store.workouts.filter(store.isMine) }
 
     private struct Week: Identifiable {
         let date: Date
@@ -89,7 +83,7 @@ struct ProfileView: View {
             VStack(alignment: .leading, spacing: 12) {
                 Button {
                     nameDraft = displayName
-                    participantDraft = participant ?? profilePerson
+                    peopleDraft = store.me
                     editing = true
                 } label: {
                     HStack(spacing: 8) {
@@ -267,17 +261,33 @@ struct ProfileView: View {
         }
     }
 
+    /// Everyone the watch has recorded, the latest first.
+    private var lifters: [(person: String, workouts: [WorkoutEntry])] {
+        let watch = store.workouts.filter { $0.sets[0].person != Lifters.phone }
+        return Dictionary(grouping: watch) { $0.sets[0].person }.map { ($0.key, $0.value) }
+            .sorted { $0.workouts[0].start > $1.workouts[0].start }
+    }
+
     private var editProfile: some View {
         NavigationStack {
             Form {
                 TextField("Display name", text: $nameDraft)
                     .listRowBackground(Style.surface)
-                let people = store.history.people.filter { $0 != Style.phonePerson }
-                if people.count > 1 {
-                    Picker("Watch participant", selection: $participantDraft) {
-                        ForEach(people, id: \.self) { person in
-                            Text(person.isEmpty ? "Original participant" : String(person.prefix(6))).tag(Optional(person))
+                if lifters.count > 1 {
+                    Section {
+                        ForEach(lifters, id: \.person) { person, workouts in
+                            Toggle(isOn: Binding { peopleDraft.contains(person) } set: { on in
+                                if on { peopleDraft.insert(person) } else { peopleDraft.remove(person) }
+                            }) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(Style.lifter(person))
+                                    Text("\(workouts.count == 1 ? "1 workout" : "\(workouts.count.formatted(.number)) workouts"), last on \(workouts[0].start.formatted(.dateTime.month().day()))")
+                                        .font(.caption).foregroundStyle(Style.muted)
+                                }
+                            }
                         }
+                    } header: { Text("Which of these are you?") } footer: {
+                        Text("Installing the watch app again gives you a new ID, so you can have several. Everyone else is under Friends.")
                     }
                     .listRowBackground(Style.surface)
                 }
@@ -290,7 +300,7 @@ struct ProfileView: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") {
                         displayName = String(nameDraft.trimmingCharacters(in: .whitespacesAndNewlines).prefix(60))
-                        participant = participantDraft
+                        if peopleDraft != store.me { store.choose(peopleDraft) }
                         editing = false
                     }
                 }

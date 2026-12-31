@@ -27,19 +27,22 @@ final class WorkoutActivityController {
 
     private func reconcile(_ status: LiveWorkoutStatus, mayStart: Bool) async {
         let activities = Activity<WorkoutActivityAttributes>.activities
-        for activity in activities where status.phase == .ended || activity.attributes.workout != status.workout {
+        let over = status.phase == .ended || status.age() > LiveWorkoutStatus.gone
+        for activity in activities where over || activity.attributes.workout != status.workout {
+            // Only what the person swiped away should stay away.
+            requested[activity.attributes.workout] = nil
             await activity.end(nil, dismissalPolicy: .immediate)
         }
         requested = requested.filter { $0.key == status.workout }
         dismissedWorkouts = dismissedWorkouts.filter { $0 == status.workout }
         guard let phase = WorkoutActivityAttributes.ContentState.Phase(rawValue: status.phase.rawValue),
-              status.updated.timeIntervalSinceNow > -15 else { return }
+              status.age() < LiveWorkoutStatus.stale else { return }
 
         let content = ActivityContent(
             state: WorkoutActivityAttributes.ContentState(
                 phase: phase, exercise: status.exercise, reps: status.reps, since: status.since
             ),
-            staleDate: status.updated.addingTimeInterval(15)
+            staleDate: status.updated.addingTimeInterval(LiveWorkoutStatus.stale)
         )
         if let activity = activities.first(where: { $0.attributes.workout == status.workout }) {
             requested[status.workout] = activity
