@@ -38,6 +38,7 @@ class Config:
     sure: float = 0.6        # probability its name needs
     other: int = NAMES.index('Other')
     check: int = 5           # repetitions a set needs before its first and last one are checked
+    chest_doubt: float = 3.8
     doubt: float = 3.4       # evidence that one is not a repetition, before looking at them
     alive: float = 3.0       # taken off by the set probability during the first
     match: tuple = (3.0, 2.7)     # by how much the first and the last move like the others
@@ -229,7 +230,8 @@ class Tracker:
                  + c.height[0] * (odds[0] - usual))
         last = (c.match[1] * match([(reps[-2], reps[-2] + gap * s) for s in c.stretch])
                 + c.height[1] * (odds[-1] - usual))
-        spare = first + last - c.doubt
+        threshold = c.chest_doubt if self.previous == NAMES.index("Chest Press") else c.doubt
+        spare = first + last - threshold
         if spare >= 0:
             return reps, -1 if spare < c.close[0] else 0
         # Ordinary ones score 5.0 and 2.4, so the one further below its usual score goes.

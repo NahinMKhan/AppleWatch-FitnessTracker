@@ -209,6 +209,7 @@ final class WorkoutEngine {
         self.memory = memory.matching(net.id)
         var tuning = tuning
         tuning.other = net.names.firstIndex(of: "Other")
+        tuning.chestPress = net.names.firstIndex(of: "Chest Press")
         tracker = SetTracker(tuning: tuning)
     }
 
