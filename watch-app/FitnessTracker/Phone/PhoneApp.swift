@@ -45,6 +45,7 @@ private struct MobileHome: View {
     @AppStorage("mobileDisplayName") private var displayName = ""
     @State private var page: Page = .home
     @State private var feedScope: FeedScope = .all
+    @State private var homePath = NavigationPath()
     @State private var showingStart = false
 
     var body: some View {
@@ -52,7 +53,7 @@ private struct MobileHome: View {
             Style.canvas.ignoresSafeArea()
 
             TabView(selection: $page) {
-                WorkoutsView(store: store, displayName: displayName, scope: $feedScope)
+                WorkoutsView(store: store, displayName: displayName, scope: $feedScope, path: $homePath)
                     .toolbar(.hidden, for: .tabBar)
                     .tag(Page.home)
                 ProfileView(store: store, displayName: $displayName)
@@ -79,7 +80,7 @@ private struct MobileHome: View {
                 .padding(.bottom, 8)
         }
         .onOpenURL { url in
-            if url == WorkoutActivityAttributes.homeURL { page = .home }
+            if url == WorkoutActivityAttributes.homeURL { page = .home; homePath = .init() }
         }
         .sheet(isPresented: $showingStart) {
             StartWorkoutView(store: store) {
@@ -94,6 +95,7 @@ private struct MobileHome: View {
             HStack(spacing: 4) {
                 ForEach(Page.allCases, id: \.self) { tab in
                     Button {
+                        if tab == .home, page == .home { homePath = .init() }      // back to the top, as in any tab bar
                         page = tab
                     } label: {
                         HStack(spacing: 8) {

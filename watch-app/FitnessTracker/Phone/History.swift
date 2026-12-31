@@ -109,7 +109,8 @@ struct WorkoutEntry: Identifiable, Equatable {
     var end: Date { sets.map(\.end).max()! }
     var minutes: Int { max(1, Int(end.timeIntervalSince(start) / 60)) }
     var volume: Double { sets.reduce(0) { $0 + $1.volume } }
-    var unchecked: Int { sets.filter { !$0.checked }.count }
+    /// Guessed names nobody confirmed yet. One answer covers all sets of an exercise.
+    var unchecked: Int { Set(sets.filter { !$0.checked }.map(\.exercise)).count }
 
     var exercises: [(name: String, sets: [SetEntry])] {
         var order: [String] = []
@@ -239,6 +240,18 @@ struct TypedSet: Codable, Identifiable, Equatable {
     var reps = 10
     var weight = ""
     var effort = Effort.unspecified
+    var copied: String?             // the weight taken over from the set before
+
+    /// Another set like this one.
+    func next() -> TypedSet {
+        TypedSet(exercise: exercise, reps: reps, weight: weight, copied: weight.isEmpty ? nil : weight)
+    }
+
+    /// A weight that was only copied belongs to the exercise it was copied from.
+    mutating func choose(_ name: String) {
+        if name != exercise, weight == copied { weight = "" }
+        exercise = name
+    }
 
     var isEmpty: Bool { exercise.isEmpty && weight.isEmpty }
 
@@ -308,14 +321,44 @@ struct History: Codable, Equatable {
         if !knows(entry.id) { entries[entry.id] = entry }
     }
 
-    mutating func update(_ entry: SetEntry) {
+    /// `named` is false when the name was not chosen or confirmed, so a guess stays a guess.
+    mutating func update(_ entry: SetEntry, named: Bool = true) {
         var entry = entry
         entry.edited = true
-        entry.checked = true
+        entry.checked = named || entry.checked
         // No weight entered for a bodyweight exercise says nothing about one that needs weight.
         if entry.weight == 0, let old = entries[entry.id], old.weight == 0, Exercises.bodyweight.contains(old.exercise),
            !Exercises.bodyweight.contains(entry.exercise) { entry.weight = nil }
         entries[entry.id] = entry
+    }
+
+    /// The other sets of an exercise in the workout this set belongs to.
+    func others(like entry: SetEntry) -> [SetEntry] {
+        workouts(person: entry.person).first { $0.sets.contains { $0.id == entry.id } }?.sets
+            .filter { $0.id != entry.id && $0.exercise == entry.exercise } ?? []
+    }
+
+    /// Stores a set changed by hand and returns every set that changed with it. A new weight also goes to
+    /// the exercise's sets without one, as on the watch. `all` renames the sets that shared the old name.
+    mutating func edit(_ entry: SetEntry, named: Bool, all: Bool = false) -> [UUID] {
+        let old = entries[entry.id], same = old.map(others) ?? []
+        update(entry, named: named)
+        var changed = [entry.id]
+        if all, let old, old.exercise != entry.exercise {
+            for var set in same {
+                set.exercise = entry.exercise
+                update(set)
+                changed.append(set.id)
+            }
+        }
+        guard let new = entries[entry.id], new.weight != nil, new.weight != old?.weight else { return changed }
+        for var set in others(like: new) where set.weight == nil {
+            set.weight = new.weight
+            set.unit = new.unit
+            update(set, named: false)
+            if !changed.contains(set.id) { changed.append(set.id) }
+        }
+        return changed
     }
 
     /// Whether this is the person's most recent set of its exercise.
@@ -355,6 +398,17 @@ struct History: Codable, Equatable {
             return ProgressPoint(date: workout.start, weight: sets.compactMap(\.pounds).max() ?? 0,
                                  reps: sets.compactMap(\.reps).max() ?? 0, volume: sets.reduce(0) { $0 + $1.volume })
         }
+    }
+
+    /// What changed since the first workout, in pounds. In repetitions only for exercises without weight,
+    /// because more repetitions with an unknown weight say little.
+    static func change(of exercise: String, _ points: [ProgressPoint]) -> (amount: Double, weighted: Bool)? {
+        let known = points.filter { $0.weight > 0 }
+        if let first = known.first, let last = known.last {
+            return known.count > 1 ? (last.weight - first.weight, true) : nil
+        }
+        guard points.count > 1, Exercises.bodyweight.contains(exercise) else { return nil }
+        return (Double(points.last!.reps - points.first!.reps), false)
     }
 
     /// The best earlier weight, to mark new records. Nil the first time.

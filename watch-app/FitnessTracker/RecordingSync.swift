@@ -155,7 +155,9 @@ final class RecordingSync: NSObject, ObservableObject, WCSessionDelegate {
             }
             error = nil
             let sending = Set(session.outstandingFileTransfers.map { $0.file.fileURL.lastPathComponent })
-            for file in files where !sending.contains(file.lastPathComponent) && !sent.contains(file.lastPathComponent) {
+            // Sets first, so the workout shows up on the iPhone before its large motion file.
+            let small = files.filter { !RecordingFiles.extras.contains($0.pathExtension) }
+            for file in small + files.filter({ RecordingFiles.extras.contains($0.pathExtension) }) where !sending.contains(file.lastPathComponent) && !sent.contains(file.lastPathComponent) {
                 session.transferFile(file, metadata: ["name": file.lastPathComponent])
             }
         } catch {
@@ -177,10 +179,11 @@ final class RecordingSync: NSObject, ObservableObject, WCSessionDelegate {
     func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any]) {
         if let id = (userInfo["corrected"] as? String).flatMap(UUID.init), let exercise = userInfo["exercise"] as? String {
             let pounds = userInfo["pounds"] as? Double, person = userInfo["person"] as? String
+            let named = userInfo["named"] as? Bool ?? true
             Task { @MainActor in
                 // Someone else may be wearing the watch by now.
                 guard person == MotionRecorder.shared.workout.participant.uuidString else { return }
-                await MotionRecorder.shared.apply(correction: id, exercise: exercise, pounds: pounds)
+                await MotionRecorder.shared.apply(correction: id, exercise: exercise, pounds: pounds, named: named)
             }
             return
         }
@@ -264,11 +267,11 @@ final class RecordingSync: NSObject, ObservableObject, WCSessionDelegate {
         })
     }
 
-    /// Tells the watch about a name or weight fixed on the phone, so it learns from it.
+    /// Tells the watch about a name or weight fixed on the phone. It learns only names someone chose or confirmed.
     /// Only the latest set of a lift changes the weight the watch suggests next.
-    func sendCorrection(_ entry: SetEntry, latest: Bool) {
+    func sendCorrection(_ entry: SetEntry, latest: Bool, named: Bool) {
         guard WCSession.isSupported(), WCSession.default.activationState == .activated else { return }
-        var fix: [String: Any] = ["corrected": entry.id.uuidString, "exercise": entry.exercise, "person": entry.person]
+        var fix: [String: Any] = ["corrected": entry.id.uuidString, "exercise": entry.exercise, "person": entry.person, "named": named]
         if latest { fix["pounds"] = entry.pounds }
         WCSession.default.transferUserInfo(fix)
     }

@@ -11,10 +11,7 @@ struct WorkoutActivityWidget: Widget {
             HStack(spacing: 12) {
                 Image(systemName: "figure.strengthtraining.traditional")
                     .font(.title2).foregroundStyle(accent)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Apple Watch workout").font(.caption).foregroundStyle(.secondary)
-                    Text(title(context)).font(.headline).lineLimit(2)
-                }
+                Text(title(context)).font(.headline).lineLimit(2)
                 Spacer(minLength: 0)
                 metric(context)
             }
@@ -54,6 +51,11 @@ struct WorkoutActivityWidget: Widget {
         context.isStale ? "Waiting for Apple Watch" : context.state.title
     }
 
+    /// Read from a phone on the bench, so as large as the card allows.
+    private func size(_ compact: Bool) -> Font {
+        compact ? .subheadline.weight(.semibold) : .system(.title, design: .rounded, weight: .semibold)
+    }
+
     @ViewBuilder
     private func metric(_ context: ActivityViewContext<WorkoutActivityAttributes>, compact: Bool = false) -> some View {
         if context.isStale || context.state.phase == .interrupted {
@@ -62,12 +64,12 @@ struct WorkoutActivityWidget: Widget {
         } else if context.state.phase == .lifting, context.state.reps > 0 {
             Text(compact ? context.state.reps.formatted() : context.state.repsText)
                 .accessibilityLabel("\(context.state.reps.formatted()) repetitions")
-                .font(.subheadline.weight(.semibold)).monospacedDigit()
+                .font(size(compact)).monospacedDigit().lineLimit(1)
         } else if context.state.phase == .resting, let since = context.state.since {
             Text(since, style: .timer)
-                .font(.subheadline.weight(.semibold)).monospacedDigit()
+                .font(size(compact)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
                 .multilineTextAlignment(.trailing)
-                .frame(width: compact ? 44 : 64)
+                .frame(width: compact ? 44 : 88)
                 .accessibilityLabel("Elapsed rest")
         } else {
             Image(systemName: "applewatch")

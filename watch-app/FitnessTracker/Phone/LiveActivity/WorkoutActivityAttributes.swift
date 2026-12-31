@@ -18,7 +18,7 @@ struct WorkoutActivityAttributes: ActivityAttributes {
             case .ready: "Ready to lift"
             case .lifting: exercise ?? "Identifying exercise…"
             case .resting: "Resting"
-            case .interrupted: "Motion interrupted"
+            case .interrupted: "Not tracking"
             }
         }
     }

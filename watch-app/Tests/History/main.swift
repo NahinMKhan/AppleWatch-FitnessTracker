@@ -158,6 +158,45 @@ precondition(Set(Exercises.all).count == Exercises.all.count && Exercises.all.al
 precondition(Exercises.bodyweight.isSubset(of: Exercises.all))
 print("History, workout and progress checks passed")
 
+// One edit can settle the whole exercise, but only a chosen name counts as confirmed.
+var edits = History()
+let curls = (0..<4).map { i in
+    SetEntry(session: "e", person: "a", exercise: "Bicep Curl", reps: 10, start: base.addingTimeInterval(Double(i) * 100),
+             end: base.addingTimeInterval(Double(i) * 100 + 30), checked: false)
+}
+curls.forEach { edits.add($0) }
+edits.add(SetEntry(session: "later", person: "a", exercise: "Bicep Curl", reps: 10, start: base.addingTimeInterval(day), end: base.addingTimeInterval(day)))
+var heavy = curls[0]; heavy.weight = 45
+precondition(Set(edits.edit(heavy, named: false)) == Set(curls.map(\.id)))
+precondition(curls.allSatisfy { edits.entries[$0.id]!.weight == 45 && !edits.entries[$0.id]!.checked })
+precondition(edits.entries.values.filter { $0.weight == nil }.count == 1)              // the other workout
+precondition(edits.workouts().last!.unchecked == 1)                                     // one name, not four sets
+var heavier = edits.entries[curls[3].id]!; heavier.weight = 50
+precondition(edits.edit(heavier, named: false) == [heavier.id] && edits.entries[curls[1].id]!.weight == 45)
+var hammer = edits.entries[curls[1].id]!; hammer.exercise = "Hammer Curl"
+var alone = edits
+precondition(alone.edit(hammer, named: true) == [hammer.id] && alone.others(like: hammer).isEmpty)
+precondition(edits.edit(hammer, named: true, all: true).count == 4 && edits.others(like: hammer).count == 3)
+precondition(curls.allSatisfy { edits.entries[$0.id]!.exercise == "Hammer Curl" && edits.entries[$0.id]!.checked })
+var extra = curls[3]; extra.id = UUID(); extra.exercise = "Hammer Curl"; extra.weight = 50; extra.checked = true
+precondition(edits.edit(extra, named: false) == [extra.id] && edits.entries[extra.id]!.checked)
+
+// A weight entered for the first time is no gain.
+func point(_ pounds: Double, _ reps: Int) -> ProgressPoint { ProgressPoint(date: base, weight: pounds, reps: reps, volume: 0) }
+precondition(History.change(of: "Squats", [point(0, 8), point(135, 8)]) == nil)
+precondition(History.change(of: "Squats", [point(0, 8), point(135, 8), point(0, 5), point(155, 6)])! == (20, true))
+precondition(History.change(of: "Squats", [point(0, 8), point(0, 9)]) == nil && History.change(of: "Dips", [point(0, 8), point(0, 9)])! == (1, false))
+precondition(Exercises.partner(of: "Hammer Curl") == "Bicep Curl" && Exercises.partner(of: "Bicep Curl") == "Hammer Curl" && Exercises.partner(of: "Squats") == nil)
+
+// "Add set" copies the weight, but not to another exercise. A typed one stays.
+var nextSet = TypedSet(exercise: "Bench Press", reps: 8, weight: "135").next()
+precondition(nextSet.weight == "135" && nextSet.reps == 8)
+nextSet.choose("Bench Press"); precondition(nextSet.weight == "135")
+nextSet.choose("Lateral Raise"); precondition(nextSet.weight.isEmpty && nextSet.exercise == "Lateral Raise")
+var own = TypedSet(exercise: "Bench Press", weight: "135").next(); own.weight = "15"; own.choose("Lateral Raise")
+precondition(own.weight == "15")
+print("Editing checks passed")
+
 // A workout with a set missing its weight can prevent a volume record but not be beaten, and an ID can change hands.
 func week(_ n: Double, _ pounds: [Double?], person: String = "a") -> WorkoutEntry {
     WorkoutEntry(sets: pounds.enumerated().map { i, weight in

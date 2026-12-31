@@ -21,6 +21,9 @@ enum Exercises {
     static let alike = ["Bicep Curl": "Hammer Curl", "Lat Pulldowns": "Cable Crunches",
                         "Chest Press": "Bench Press", "Shoulder Press": "Incline Chest Press"]
 
+    /// The name most easily mistaken for this one, whichever of the two the watch said.
+    static func partner(of name: String) -> String? { alike[name] ?? alike.first { $0.value == name }?.key }
+
     /// The wrist stays still during these, so they are added by hand.
     static let byHand = ["Leg Press", "Leg Extensions", "Leg Curls", "Calf Raises", "Hip Thrusts"]
 

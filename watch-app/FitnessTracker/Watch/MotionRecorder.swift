@@ -367,8 +367,9 @@ final class MotionRecorder: NSObject, ObservableObject {
     }
 
     /// A name fixed on the phone teaches the watch like one fixed on the wrist.
-    func apply(correction id: UUID, exercise: String, pounds: Double?) async {
+    func apply(correction id: UUID, exercise: String, pounds: Double?, named: Bool) async {
         if let pounds { remember(Load(weight: pounds), for: exercise) }
+        guard named else { return }
         if !SetView.exercises.contains(exercise) { _ = addExercise(exercise) }
         let frame = WristFrame.current
         guard let net = MotionNet.bundled(), let features = await Task.detached(operation: { () -> [Float]? in

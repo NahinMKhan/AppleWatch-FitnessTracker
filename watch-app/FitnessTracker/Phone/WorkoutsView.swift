@@ -10,11 +10,15 @@ struct WorkoutsView: View {
     @ObservedObject var store: HistoryStore
     let displayName: String
     @Binding var scope: FeedScope
-    @State private var showingRecordings = false
-    @State private var summaryID: UUID?
+    @Binding var path: NavigationPath
+
+    private struct Summary: Hashable { let id: UUID }
+
+    /// With only one lifter there is nothing to filter.
+    private var shared: Bool { store.workouts.contains { !store.isMine($0) } }
 
     private var workouts: [WorkoutEntry] {
-        switch scope {
+        switch shared ? scope : .all {
         case .all: store.workouts
         case .mine: store.workouts.filter(store.isMine)
         case .friends: store.workouts.filter { !store.isMine($0) }
@@ -22,7 +26,7 @@ struct WorkoutsView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     LiveWorkoutPanel(names: store.names)
@@ -31,7 +35,7 @@ struct WorkoutsView: View {
                     }
                     let strangers = store.strangers
                     if !strangers.isEmpty { question(about: strangers) }
-                    filters
+                    if shared { filters }
                     if workouts.isEmpty {
                         emptyFeed
                     } else {
@@ -56,33 +60,19 @@ struct WorkoutsView: View {
             }
             .refreshable { store.importRecordings() }
             .safeAreaInset(edge: .top, spacing: 0) {
-                PhoneHeader(title: "Home") {
-                    Button {
-                        showingRecordings = true
-                    } label: {
-                        Image(systemName: "waveform")
-                            .font(.body.weight(.medium))
-                            .frame(width: 44, height: 44)
-                            .phoneGlass(interactive: true)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Recordings")
-                }
+                PhoneHeader(title: "Home") {}
             }
             .phoneBackdrop()
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: UUID.self) { WorkoutDetail(store: store, id: $0) }
-            .navigationDestination(item: $summaryID) { id in
-                WorkoutDetail(store: store, id: id, asSummary: true)
-            }
-            .sheet(isPresented: $showingRecordings) { RecordingsView(store: store) }
+            .navigationDestination(for: Summary.self) { WorkoutDetail(store: store, id: $0.id, asSummary: true) }
         }
     }
 
     private func summaryNotice(_ id: UUID) -> some View {
         HStack(spacing: 12) {
             Button {
-                summaryID = id
+                path.append(Summary(id: id))
                 store.dismissSummary()
             } label: {
                 HStack(spacing: 12) {
@@ -100,7 +90,7 @@ struct WorkoutsView: View {
                 store.dismissSummary()
             }
             .labelStyle(.iconOnly)
-            .foregroundStyle(Style.negative)
+            .foregroundStyle(Style.muted)
             .frame(width: 44, height: 44)
         }
         .buttonStyle(.plain)
@@ -115,17 +105,20 @@ struct WorkoutsView: View {
         return VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(workouts.count == 1 ? "Is this workout yours?" : "Are these workouts yours?").font(.headline)
-                Text(workouts.count == 1 ? "The one from \(day) has another lifter ID. Installing the watch app again also does that."
-                     : "\(workouts.count.formatted(.number)) workouts, the last on \(day), have another lifter ID. Installing the watch app again also does that.")
+                Text((workouts.count == 1 ? "The one from \(day)." : "\(workouts.count.formatted(.number)) workouts, the last on \(day).")
+                     + " You’re asked after the watch app is reinstalled or someone else uses it.")
                     .font(.subheadline).foregroundStyle(Style.muted)
             }
             HStack(spacing: 24) {
-                Button("Yes, mine") { store.answer(person, isMe: true) }.foregroundStyle(Style.accent)
-                Button("Someone else’s") { store.answer(person, isMe: false) }.foregroundStyle(Style.muted)
+                Button { store.answer(person, isMe: true) } label: {
+                    Text("Yes, mine").foregroundStyle(Style.accent).frame(minHeight: 44).contentShape(Rectangle())
+                }
+                Button { store.answer(person, isMe: false) } label: {
+                    Text("Someone else’s").foregroundStyle(Style.muted).frame(minHeight: 44).contentShape(Rectangle())
+                }
             }
             .font(.subheadline.weight(.semibold))
             .buttonStyle(.plain)
-            .frame(minHeight: 44)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
@@ -269,13 +262,20 @@ private struct LiveSetHeading: View {
     let status: LiveWorkoutStatus
     let now: Date
     let stale: Bool
+    var explains = false            // Home says it above already
+
+    private var rest: String? {
+        guard let since = status.since, status.phase == .lifting || status.phase == .resting else { return nil }
+        let seconds = max(0, Int((stale ? status.updated : now).timeIntervalSince(since)))
+        return Duration.seconds(seconds).formatted(.time(pattern: .minuteSecond))
+    }
 
     private var title: String {
         switch status.phase {
         case .ready: "Ready to lift"
         case .lifting: status.exercise ?? "Identifying exercise…"
         case .resting: "Resting"
-        case .interrupted: "Motion interrupted"
+        case .interrupted: "Not tracking"
         case .ended: "Workout ended"
         }
     }
@@ -289,14 +289,14 @@ private struct LiveSetHeading: View {
                     Text(status.repsText)
                         .font(.title3.weight(.semibold)).monospacedDigit()
                         .contentTransition(.numericText())
+                } else if status.phase == .resting, let rest {
+                    Text(rest).font(.title3.weight(.semibold)).monospacedDigit()
                 }
             }
-            if let since = status.since, status.phase == .lifting || status.phase == .resting {
-                let seconds = max(0, Int((stale ? status.updated : now).timeIntervalSince(since)))
-                Text(Duration.seconds(seconds).formatted(.time(pattern: .minuteSecond)))
-                    .font(.subheadline.monospacedDigit()).foregroundStyle(Style.muted)
+            if status.phase == .lifting, let rest {
+                Text(rest).font(.subheadline.monospacedDigit()).foregroundStyle(Style.muted)
             }
-            if stale { Text("Waiting for an update from Apple Watch").font(.caption).foregroundStyle(Style.muted) }
+            if stale, explains { Text("Waiting for an update from Apple Watch").font(.caption).foregroundStyle(Style.muted) }
         }
     }
 }
@@ -317,7 +317,7 @@ private struct LiveWorkoutDetail: View {
                 let stale = status.phase != .ended && status.age(at: timeline.date) > LiveWorkoutStatus.stale
                 ScrollView {
                     VStack(alignment: .leading, spacing: 24) {
-                        LiveSetHeading(status: status, now: timeline.date, stale: stale)
+                        LiveSetHeading(status: status, now: timeline.date, stale: stale, explains: true)
                             .padding(16)
                             .phonePanel()
                         VStack(alignment: .leading, spacing: 12) {
@@ -347,7 +347,7 @@ private struct LiveWorkoutDetail: View {
             .navigationTitle("Current workout")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Close", role: .cancel) { dismiss() }.tint(Style.negative) }
+                ToolbarItem(placement: .cancellationAction) { Button("Close", role: .cancel) { dismiss() }.tint(.white) }
             }
             .sheet(item: $editing) { set in
                 LiveSetEditor(workout: initial.workout, set: set, names: names)
@@ -462,7 +462,7 @@ private struct LiveSetEditor: View {
                         Text("lb").foregroundStyle(Style.muted)
                     }
                 } footer: {
-                    Text((guessed && exercise != "Exercise" ? "The watch guessed this exercise. Saving confirms it. " : "") + "To add a custom exercise, tap Exercise and type its name. The watch uses this set’s motion to learn the name. Use 0 for bodyweight. Leave weight blank to keep the watch’s value.")
+                    if guessed, exercise != "Exercise" { Text("Saving confirms the name.") }
                 }
                 .listRowBackground(Style.surface)
             }
@@ -476,16 +476,16 @@ private struct LiveSetEditor: View {
             .navigationTitle("Edit set")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel", role: .cancel) { dismiss() }.tint(Style.negative) }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel", role: .cancel) { dismiss() }.tint(.white) }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save", action: save)
                     .disabled(saving || !Exercises.valid(exercise) || !validWeight)
                 }
             }
-            .alert("Set couldn’t be updated", isPresented: $failed) {
+            .alert("Your watch didn’t answer", isPresented: $failed) {
                 Button("OK") {}
             } message: {
-                Text("Make sure the watch is connected, the workout is still running and both apps are up to date, or edit the set in Home after it syncs.")
+                Text("Try again, or fix the set here after the workout.")
             }
         }
     }
@@ -552,7 +552,7 @@ private struct WorkoutCard: View {
                         .font(Style.caption.weight(.medium)).foregroundStyle(Style.accent)
                 }
                 if workout.unchecked > 0 {
-                    Text(workout.unchecked == 1 ? "1 exercise name to confirm" : "\(workout.unchecked.formatted(.number)) exercise names to confirm")
+                    Text(workout.unchecked == 1 ? "1 name to confirm" : "\(workout.unchecked.formatted(.number)) names to confirm")
                         .font(Style.caption).foregroundStyle(Style.muted)
                 }
             }
@@ -566,8 +566,12 @@ private struct WorkoutCard: View {
     @ViewBuilder
     private var metrics: some View {
         metric("Duration", "\(workout.minutes.formatted(.number)) min")
-        metric("Volume", "\(workout.volume.formatted(.number.precision(.fractionLength(0...1)))) lbs")
         metric("Sets", workout.sets.count.formatted(.number))
+        if workout.volume > 0 {
+            metric("Volume", "\(workout.volume.formatted(.number.precision(.fractionLength(0...1)))) lb")
+        } else {
+            Color.clear.frame(maxWidth: .infinity, maxHeight: 0)       // keeps the columns of all cards in line
+        }
     }
 
     private func metric(_ label: String, _ value: String) -> some View {
@@ -625,10 +629,6 @@ struct WorkoutDetail: View {
                 List {
                     Section {
                         summaryPanel(workout, highlights: highlights)
-                        if workout.unchecked > 0 {
-                            Label("Swipe a set marked ? right if the name is correct, or tap it to change.", systemImage: "questionmark.circle.fill")
-                                .font(.subheadline).foregroundStyle(Style.muted)
-                        }
                     }
                     .listRowBackground(Style.surface)
                     ForEach(workout.exercises, id: \.name) { name, sets in
@@ -639,16 +639,27 @@ struct WorkoutDetail: View {
                                     .buttonStyle(.plain)
                                     .swipeActions(edge: .leading) {
                                         if !set.checked {
-                                            Button("Name is right", systemImage: "checkmark") { store.update(set) }.tint(Style.accent.opacity(0.75))
+                                            Button("Name is right", systemImage: "checkmark") { store.update(set, named: true) }.tint(Style.accent.opacity(0.75))
                                         }
                                     }
+                                    // The recording goes too, so a long swipe alone must not do it.
+                                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                        Button("Delete", systemImage: "trash", role: .destructive) { store.remove(set.id) }
+                                    }
                             }
-                            .onDelete { offsets in offsets.map { sets[$0].id }.forEach(store.remove) }
                         } header: {
+                            let guesses = sets.filter { !$0.checked }
                             HStack {
-                                Text(name)
+                                Text(guesses.isEmpty ? name : name + "?")
                                 Spacer()
-                                if highlights.records.contains(where: { $0.exercise == name && $0.kind == .volume }) {
+                                if !guesses.isEmpty, name != "Exercise" {
+                                    Button { guesses.forEach { store.update($0, named: true) } } label: {
+                                        Text("Confirm").font(.subheadline.weight(.semibold)).foregroundStyle(Style.accent)
+                                            .frame(minWidth: 44, minHeight: 44, alignment: .trailing).contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain).textCase(nil)
+                                    .accessibilityLabel("Confirm \(name)")
+                                } else if highlights.records.contains(where: { $0.exercise == name && $0.kind == .volume }) {
                                     Text(WorkoutHighlights.RecordKind.volume.rawValue)
                                         .font(Style.caption.weight(.medium)).foregroundStyle(Style.accent)
                                         .textCase(nil)
@@ -659,14 +670,14 @@ struct WorkoutDetail: View {
                     }
                     Section {
                         Button("Add a set", systemImage: "plus") {
-                            if let last = workout.sets.last { editing = store.add(after: last) }
+                            if let last = workout.sets.last { editing = store.copy(after: last) }
                         }
                     }
                     .listRowBackground(Style.surface)
                 }
                 .scrollContentBackground(.hidden)
                 .contentMargins(.bottom, 96, for: .scrollContent)       // room for the dock
-                .navigationTitle(asSummary ? "Workout summary" : workout.start.formatted(.dateTime.weekday(.wide).month().day()))
+                .navigationTitle("Workout")
                 .onAppear {
                     session = workout.sets[0].session
                     person = workout.sets[0].person
@@ -690,8 +701,10 @@ struct WorkoutDetail: View {
             }
             HStack(spacing: 12) {
                 PhoneMetric(label: "Duration", value: "\(workout.minutes.formatted(.number)) min")
-                PhoneMetric(label: "Volume", value: "\(workout.volume.formatted(.number.precision(.fractionLength(0...1)))) lb")
                 PhoneMetric(label: "Sets", value: workout.sets.count.formatted(.number))
+                if workout.volume > 0 {
+                    PhoneMetric(label: "Volume", value: "\(workout.volume.formatted(.number.precision(.fractionLength(0...1)))) lb")
+                }
             }
             if !highlights.records.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
@@ -723,7 +736,7 @@ struct WorkoutDetail: View {
                 }
             }
             Spacer()
-            Text(set.weightText).foregroundStyle(set.weight == nil ? .secondary : .primary)
+            Text(set.weight == nil ? "Add weight" : set.weightText).foregroundStyle(set.weight == nil ? .secondary : .primary)
             if !set.checked { Image(systemName: "questionmark.circle.fill").foregroundStyle(Style.muted) }
         }
         .monospacedDigit()
@@ -735,12 +748,45 @@ private struct SetEditor: View {
     @ObservedObject var store: HistoryStore
     @State var set: SetEntry
     @State private var weight: String
+    @State private var named = false            // the name was chosen here, so it is no guess any more
+    @State private var asking = false
+    @State private var deleting = false
     @Environment(\.dismiss) private var dismiss
+    private let old: SetEntry
+    private let isNew: Bool
 
     init(store: HistoryStore, set: SetEntry) {
         self.store = store
+        old = set
+        isNew = !store.knows(set.id)
         _set = State(initialValue: set)
-        _weight = State(initialValue: set.weight.map { $0 == 0 ? "" : $0.formatted(.number.grouping(.never)) } ?? "")
+        _weight = State(initialValue: Self.text(set))
+    }
+
+    private static func text(_ set: SetEntry) -> String { set.weight.map { $0 == 0 ? "" : $0.formatted(.number.grouping(.never)) } ?? "" }
+
+    private var exercise: Binding<String> {
+        Binding { set.exercise } set: { name in
+            // The copied weight belongs to the exercise it was copied from.
+            if isNew, name != set.exercise, weight == Self.text(old) { set.weight = nil; weight = "" }
+            set.exercise = name
+            named = true
+        }
+    }
+
+    /// Other sets that carry the name this one is losing.
+    private var others: Int { isNew || set.exercise == old.exercise ? 0 : store.others(like: old).count }
+
+    private func save(all: Bool = false) {
+        let typed = weight.trimmingCharacters(in: .whitespaces)
+        if typed.isEmpty {
+            // Leave an unknown weight unknown. Clearing a number means bodyweight.
+            if set.weight != nil { set.weight = 0 }
+        } else if typed != Self.text(set) {
+            set.weight = Double(typed.replacingOccurrences(of: ",", with: "."))
+        }
+        store.update(set, named: named, all: all)
+        dismiss()
     }
 
     var body: some View {
@@ -748,57 +794,58 @@ private struct SetEditor: View {
             Form {
                 Section {
                     NavigationLink {
-                        ExercisePicker(names: store.names, selection: $set.exercise)
+                        ExercisePicker(names: store.names, selection: exercise)
                     } label: {
-                        LabeledContent("Exercise", value: set.checked ? set.exercise : set.exercise + "?")
+                        LabeledContent("Exercise", value: set.checked || named ? set.exercise : set.exercise + "?")
                     }
                     Stepper(value: Binding { set.reps ?? 0 } set: { set.reps = $0 }, in: 0...500) {
                         LabeledContent("Reps", value: (set.reps ?? 0).formatted(.number))
                     }
-                    Toggle("Each side", isOn: Binding { set.eachSide == true } set: { set.eachSide = $0 })
+                    if oneArm { Toggle("Each side", isOn: Binding { set.eachSide == true } set: { set.eachSide = $0 }) }
                     HStack {
                         Text("Weight")
-                        TextField("Bodyweight", text: $weight)
+                        TextField(set.weight == nil ? "Not set" : "Bodyweight", text: $weight)
                             .keyboardType(.decimalPad).multilineTextAlignment(.trailing)
-                        if !weight.isEmpty { Text(set.unit).foregroundStyle(.secondary) }
+                        Text(set.unit).foregroundStyle(.secondary)
                     }
                 } footer: {
-                    Text("Each side is for one arm at a time, and counts the reps twice. Your watch learns from the names you fix.")
+                    if oneArm { Text("Each side is for one arm at a time. The reps count twice.") }
                 }
                 .listRowBackground(Style.surface)
-                Section {
-                    Button("Delete set", role: .destructive) {
-                        store.remove(set.id)
-                        dismiss()
+                if !isNew {
+                    Section {
+                        Button("Delete set", role: .destructive) { deleting = true }
+                            .tint(Style.negative)
+                            .confirmationDialog("Delete this set?", isPresented: $deleting, titleVisibility: .visible) {
+                                Button("Delete set", role: .destructive) {
+                                    store.remove(set.id)
+                                    dismiss()
+                                }
+                            } message: { Text("Its recording is deleted too.") }
                     }
-                    .tint(Style.negative)
+                    .listRowBackground(Style.surface)
                 }
-                .listRowBackground(Style.surface)
             }
             .scrollContentBackground(.hidden)
             .phoneBackdrop()
-            .navigationTitle("Edit set")
+            .navigationTitle(isNew ? "Add set" : "Edit set")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel", role: .cancel) { dismiss() }.tint(Style.negative) }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel", role: .cancel) { dismiss() }.tint(.white) }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") {
-                        let typed = weight.trimmingCharacters(in: .whitespaces)
-                        if typed.isEmpty {
-                            // Leave an unknown weight unknown. Clearing a number means bodyweight.
-                            if set.weight != nil { set.weight = 0 }
-                        } else {
-                            set.weight = Double(typed.replacingOccurrences(of: ",", with: "."))
+                    Button("Save") { if others > 0 { asking = true } else { save() } }
+                        .disabled(!valid)
+                        .confirmationDialog("Change all \((others + 1).formatted(.number)) sets of \(old.exercise)?", isPresented: $asking, titleVisibility: .visible) {
+                            Button(others == 1 ? "Both sets" : "All \((others + 1).formatted(.number)) sets") { save(all: true) }
+                            Button("Only this set") { save() }
                         }
-                        store.update(set)
-                        dismiss()
-                    }
-                    .disabled(!valid)
                 }
             }
         }
         .preferredColorScheme(.dark)
     }
+
+    private var oneArm: Bool { Exercises.oneArm(set.exercise) || set.eachSide == true }
 
     private var valid: Bool {
         let typed = weight.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")
@@ -814,7 +861,10 @@ private struct ExercisePicker: View {
 
     private var typed: String { search.trimmingCharacters(in: .whitespaces) }
     private var matches: [String] {
-        typed.isEmpty ? names : names.filter { $0.localizedCaseInsensitiveContains(typed) }
+        guard typed.isEmpty else { return names.filter { $0.localizedCaseInsensitiveContains(typed) } }
+        // The current name, then the one it is most easily mistaken for.
+        let first = [selection, Exercises.partner(of: selection)].compactMap { $0 }.filter { !$0.isEmpty }
+        return first + names.filter { !first.contains($0) }
     }
 
     var body: some View {
@@ -860,7 +910,7 @@ struct StartWorkoutView: View {
                 WorkoutDetail(store: store, id: savedWorkout, asSummary: true)
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
-                            Button("Close", role: .cancel) { dismiss() }.tint(Style.negative)
+                            Button("Close", role: .cancel) { dismiss() }.tint(.white)
                         }
                     }
             } else {
@@ -910,7 +960,7 @@ struct StartWorkoutView: View {
         .navigationTitle("Start workout")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button("Close", role: .cancel) { dismiss() }.tint(Style.negative) }
+            ToolbarItem(placement: .cancellationAction) { Button("Close", role: .cancel) { dismiss() }.tint(.white) }
         }
     }
 }
@@ -939,7 +989,7 @@ private struct ManualWorkoutView: View {
             ForEach($workout.sets) { $set in
                 Section {
                     NavigationLink {
-                        ExercisePicker(names: store.names, selection: $set.exercise)
+                        ExercisePicker(names: store.names, selection: Binding { set.exercise } set: { set.choose($0) })
                     } label: {
                         LabeledContent("Exercise", value: set.exercise.isEmpty ? "Choose" : set.exercise)
                     }
@@ -951,7 +1001,7 @@ private struct ManualWorkoutView: View {
                         TextField("Optional", text: $set.weight)
                             .keyboardType(.decimalPad)
                             .multilineTextAlignment(.trailing)
-                        Text("lbs").foregroundStyle(Style.muted)
+                        Text("lb").foregroundStyle(Style.muted)
                     }
                     Picker("Effort", selection: $set.effort) {
                         ForEach(TypedSet.Effort.allCases, id: \.self) { effort in
@@ -967,13 +1017,7 @@ private struct ManualWorkoutView: View {
             }
             Section {
                 Button("Add set", systemImage: "plus") {
-                    var next = TypedSet()
-                    if let last = workout.sets.last {
-                        next.exercise = last.exercise
-                        next.reps = last.reps
-                        next.weight = last.weight
-                    }
-                    workout.sets.append(next)
+                    workout.sets.append(workout.sets.last?.next() ?? TypedSet())
                 }
             } footer: {
                 Text("Leave weight blank if unknown. Enter 0 for bodyweight.")

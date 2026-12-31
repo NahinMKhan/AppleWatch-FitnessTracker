@@ -76,7 +76,7 @@ struct ProfileView: View {
     private var identity: some View {
         let volume = workouts.reduce(0) { $0 + $1.volume }
         let workoutCount = workouts.count.formatted(.number)
-        let volumeText = "\(volume.formatted(.number.precision(.fractionLength(0...1)))) lbs"
+        let volumeText = "\(volume.formatted(.number.precision(.fractionLength(0...1)))) lb"
 
         return HStack(alignment: .top, spacing: 12) {
             PhoneAvatar(name: Style.name(displayName), size: 64)
@@ -102,11 +102,11 @@ struct ProfileView: View {
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .top, spacing: 16) {
                         profileStat("Workouts", workoutCount)
-                        profileStat("Total volume", volumeText)
+                        if volume > 0 { profileStat("Total volume", volumeText) }
                     }
                     VStack(alignment: .leading, spacing: 12) {
                         profileStat("Workouts", workoutCount)
-                        profileStat("Total volume", volumeText)
+                        if volume > 0 { profileStat("Total volume", volumeText) }
                     }
                 }
             }
@@ -255,7 +255,7 @@ struct ProfileView: View {
             PhoneWorkoutSettings()
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("Close", role: .cancel) { showingSettings = false }.tint(Style.negative)
+                        Button("Close", role: .cancel) { showingSettings = false }.tint(.white)
                     }
                 }
         }
@@ -297,6 +297,9 @@ struct ProfileView: View {
             .navigationTitle("Edit profile")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel", role: .cancel) { editing = false }.tint(.white)
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") {
                         displayName = String(nameDraft.trimmingCharacters(in: .whitespacesAndNewlines).prefix(60))
@@ -331,7 +334,7 @@ private struct PhoneWorkoutSettings: View {
                 Text("Workout")
             } footer: {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("This default syncs to your Apple Watch. Exercise-specific rest timers on the watch take priority.")
+                    Text("Your watch taps you when this time is over. A time set on the watch for one exercise comes first.")
                     if revision > confirmed { Text("Waiting for Apple Watch to confirm the change.") }
                 }
             }
@@ -346,6 +349,7 @@ private struct PhoneWorkoutSettings: View {
 /// Every exercise with its latest result. Tap one for its chart.
 struct ProgressTab: View {
     let workouts: [WorkoutEntry]
+    @Environment(\.dismiss) private var dismiss
 
     private var names: [String] {
         var seen = Set<String>()
@@ -365,13 +369,13 @@ struct ProgressTab: View {
                             HStack {
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(name).font(.headline)
-                                    if let last = points.last {
-                                        Text(last.weight > 0 ? "\(last.weight.formatted()) lb" : "\(last.reps.formatted(.number)) reps")
+                                    if let last = points.last(where: { $0.weight > 0 }) ?? points.last {
+                                        Text(last.weight > 0 ? "\(last.weight.formatted()) lb" : last.reps == 1 ? "1 rep" : "\(last.reps.formatted(.number)) reps")
                                             .font(.subheadline).foregroundStyle(.secondary)
                                     }
                                 }
                                 Spacer()
-                                if points.count > 1 { change(points) }
+                                if let change = History.change(of: name, points) { self.change(change.amount, weighted: change.weighted) }
                             }
                         }
                         .listRowBackground(Style.surface)
@@ -381,33 +385,35 @@ struct ProgressTab: View {
             }
             .background(Style.canvas.ignoresSafeArea())
             .navigationTitle("Progress")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Close", role: .cancel) { dismiss() }.tint(.white) }
+            }
             .navigationDestination(for: String.self) { name in
-                ExerciseProgress(name: name, points: History.progress(of: name, in: workouts))
+                ExerciseProgress(name: name, all: History.progress(of: name, in: workouts))
             }
         }
     }
 
     /// Change since the first workout, in weight or, without any, in repetitions.
-    private func change(_ points: [ProgressPoint]) -> some View {
-        let weighted = points.contains { $0.weight > 0 }
-        let first = weighted ? points.first!.weight : Double(points.first!.reps)
-        let last = weighted ? points.last!.weight : Double(points.last!.reps)
-        let sign = last > first ? "+" : last < first ? "−" : ""
-        return Text(last == first ? "Same" : "\(sign)\(abs(last - first).formatted()) \(weighted ? "lb" : "reps")")
+    private func change(_ amount: Double, weighted: Bool) -> some View {
+        let unit = weighted ? "lb" : abs(amount) == 1 ? "rep" : "reps"
+        return Text(amount == 0 ? "Same" : "\(amount > 0 ? "+" : "−")\(abs(amount).formatted()) \(unit)")
             .font(.subheadline.weight(.semibold)).monospacedDigit()
-            .foregroundStyle(last > first ? Style.accent : .secondary)
+            .foregroundStyle(amount > 0 ? Style.accent : .secondary)
     }
 }
 
 struct ExerciseProgress: View {
-    private enum Measure: String, CaseIterable { case weight = "Top weight", reps = "Most reps", volume = "Total" }
+    private enum Measure: String, CaseIterable { case weight = "Top weight", reps = "Most reps", volume = "Volume" }
 
     let name: String
-    let points: [ProgressPoint]
+    let all: [ProgressPoint]
     @State private var chosen: Measure?
     @State private var selected: Date?
 
-    private var weighted: Bool { points.contains { $0.weight > 0 } }
+    private var weighted: Bool { all.contains { $0.weight > 0 } }
+    /// A workout without a weight is unknown, not zero.
+    private var points: [ProgressPoint] { measure == .reps ? all : all.filter { $0.weight > 0 } }
     private var measure: Measure { chosen ?? (weighted ? .weight : .reps) }
 
     private func value(_ p: ProgressPoint) -> Double {
@@ -419,7 +425,7 @@ struct ExerciseProgress: View {
     }
 
     private func text(_ p: ProgressPoint) -> String {
-        "\(value(p).formatted(.number.precision(.fractionLength(0...1)))) \(measure == .reps ? "reps" : "lb")"
+        "\(value(p).formatted(.number.precision(.fractionLength(0...1)))) \(measure != .reps ? "lb" : p.reps == 1 ? "rep" : "reps")"
     }
 
     private var focus: ProgressPoint? {

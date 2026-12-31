@@ -113,7 +113,7 @@ struct RecordingsView: View {
             .navigationTitle("Recordings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Close", role: .cancel) { dismiss() }.tint(Style.negative) }
+                ToolbarItem(placement: .cancellationAction) { Button("Close", role: .cancel) { dismiss() }.tint(.white) }
                 if let files, !files.isEmpty {
                     ToolbarItem(placement: .primaryAction) { share(files) { Text("Export all") } }
                 }

@@ -163,12 +163,20 @@ final class HistoryStore: ObservableObject {
         }
     }
 
-    func update(_ entry: SetEntry) {
-        history.update(entry)
+    /// The watch learns a name only when it was chosen or confirmed, never from typing a weight.
+    func update(_ entry: SetEntry, named: Bool, all: Bool = false) {
+        let before = history
+        let changed = history.edit(entry, named: named, all: all).compactMap { history.entries[$0] }
         save()
-        let entry = history.entries[entry.id] ?? entry
-        RecordingSync.shared.sendCorrection(entry, latest: history.isLatest(entry))
+        for set in changed {
+            let answered = set.id == entry.id ? named : before.entries[set.id]?.exercise != set.exercise
+            let latest = history.isLatest(set) && set.checked
+            if answered || latest { RecordingSync.shared.sendCorrection(set, latest: latest, named: answered) }
+        }
     }
+
+    func others(like entry: SetEntry) -> [SetEntry] { history.others(like: entry) }
+    func knows(_ id: UUID) -> Bool { history.entries[id] != nil }
 
     func remove(_ id: UUID) {
         history.remove(id)
@@ -176,8 +184,8 @@ final class HistoryStore: ObservableObject {
         try? FileManager.default.removeItem(at: RecordingFiles.url(id))
     }
 
-    /// Copies a set so a missed one takes a tap or two to add.
-    func add(after last: SetEntry) -> SetEntry {
+    /// A copy, so a missed set takes a tap or two to add. Saving it in the editor stores it.
+    func copy(after last: SetEntry) -> SetEntry {
         var entry = last
         entry.id = UUID()
         entry.start = last.end.addingTimeInterval(1)
@@ -188,8 +196,6 @@ final class HistoryStore: ObservableObject {
         entry.predictedRepsInReserve = nil
         entry.edited = true
         entry.checked = true
-        history.add(entry)
-        save()
         return entry
     }
 
