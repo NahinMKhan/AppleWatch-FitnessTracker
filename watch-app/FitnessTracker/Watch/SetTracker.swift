@@ -28,6 +28,8 @@ struct SetTracker {
         var sure = 0.6               // probability its name needs
         var other: Int?              // index of the name for unknown exercises
         var check = 5                // repetitions a set needs before its first and last one are checked
+        var chestPress: Int?
+        var chestDoubt = 3.8
         var doubt = 3.4              // evidence that one is not a repetition, before looking at them
         var alive = 3.0              // taken off by the set probability during the first
         var match = (first: 3.0, last: 2.7)     // by how much they move like the others
@@ -147,7 +149,9 @@ struct SetTracker {
         let first = tuning.alive * track.alive(begin, peaks[0].frame)
             + tuning.match.first * match { (at[0] - $0, at[0]) } + tuning.height.first * (peaks[0].odds - usual)
         let last = tuning.match.last * match { (at[n - 2], at[n - 2] + $0) } + tuning.height.last * (peaks[n - 1].odds - usual)
-        let spare = first + last - tuning.doubt
+        // close() has just updated previous from this set, before personalization.
+        let threshold = tuning.chestPress != nil && previous == tuning.chestPress ? tuning.chestDoubt : tuning.doubt
+        let spare = first + last - threshold
         if spare >= 0 { return (peaks, spare < tuning.close.kept ? -1 : 0) }
         // Ordinary ones score 5.0 and 2.4, so the one further below its usual score goes.
         return (first - 5.0 < last - 2.4 ? Array(peaks.dropFirst()) : Array(peaks.dropLast()), spare >= -tuning.close.dropped ? 1 : 0)
