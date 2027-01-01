@@ -12,9 +12,9 @@ xcrun swiftc -O "$W/Recording.swift" "$W/ExerciseLibrary.swift" watch-app/Tests/
 xcrun swiftc -O "$A/Exercises.swift" "$A/LiveStatus.swift" "$A/Phone/History.swift" "$W/Recording.swift" \
   watch-app/Tests/History/main.swift -o "$B/history"
 "$B/history"
-xcrun swiftc -O "$W/SetTracker.swift" watch-app/Tests/V3B/main.swift -o "$B/parity"
+xcrun swiftc -O "$W/SetTracker.swift" "$W/SetRecount.swift" watch-app/Tests/V3B/main.swift -o "$B/parity"
 "$B/parity"
-xcrun swiftc -O "$W"/{Recording,MotionNet,SetTracker,OtherArm,PersonalMemory,WorkoutEngine,SetLog,MotionWatch,MotionArchive}.swift \
+xcrun swiftc -O "$W"/{Recording,MotionNet,SetTracker,SetRecount,OtherArm,PersonalMemory,WorkoutEngine,SetLog,MotionWatch,MotionArchive}.swift \
   "$A/Exercises.swift" watch-app/Tests/Workout/main.swift -o "$B/workout"
 "$B/workout" "$W/MotionNet.bin" "$@"
 echo "WatchML checks passed."
