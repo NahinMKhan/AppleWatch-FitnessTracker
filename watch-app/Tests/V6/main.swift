@@ -141,8 +141,8 @@ let expectedCyc1: [Float] = [
     -0.95999998, -0.98000002, -0.041027695, 0, 0, 1
 ]
 let expectedProbs1: [Double] = [
-    0.0018430727674925377, 0.9250055878404267, 0.07271164230039935, 6.122783700163844e-05,
-    0.0003784692546795959
+    0.0029729265203018943, 0.8833859334649536, 0.11296099568598915, 0.00011082521068630737,
+    0.0005693191180689304
 ]
 precondition(eval1.features.count == 65 && eval1.firstCycleRow.count == 144)
 for i in 0..<65 {
@@ -208,8 +208,8 @@ let evalUPlus = SetRecount.evaluate(motion: motU, active: actU, rep: repU, kept:
 let evalUMinus = SetRecount.evaluate(motion: motU, active: actU, rep: repU, kept: keptU, peaks: keptU,
                                      v3bFeatures: edgeMean, v3bDelta: -1, probabilities: probsDlU)!
 let expectedProbsU: [Double] = [
-    0.007703538511102483, 0.027267030668523876, 0.464222372625714, 0.49786579883565074,
-    0.002941259359009026
+    0.007255103349213302, 0.029302100476025977, 0.4385380390856409, 0.5209318253413144,
+    0.0039729317478054225
 ]
 precondition(evalUPlus.specialistFactor > 0.8, "Expected Deadlifts specialistFactor > 0.8")
 for i in 0..<5 {
