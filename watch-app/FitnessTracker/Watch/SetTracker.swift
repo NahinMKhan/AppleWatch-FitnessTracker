@@ -82,7 +82,7 @@ struct SetTracker {
     mutating func add(_ o: MotionNet.Output) -> Open? {
         time += 1
         level += tuning.smooth * (o.active - level)
-        track.add(o.motion, o.active, keep: open == nil ? far + 2 * tuning.reach : nil)
+        track.add(o.motion, o.active, rep: o.rep, keep: open == nil ? far + 2 * tuning.reach : nil)
         let top = peak(o.rep)
         if open == nil && level >= tuning.on {
             // The smoothed probability crosses late, so the first repetitions
@@ -131,7 +131,9 @@ struct SetTracker {
         (set.reps, set.lean) = (checked.peaks.map(\.frame), checked.lean)
         let input = V3B.features(kept: checked.peaks, raw: peaks, all: set.rhythm.peaks,
                                  lean: set.lean, track: track, points: tuning.points)
-        set.countDelta = V3B.delta(input)
+        let fallback = V3B.delta(input)
+        set.countDelta = SetRecount.delta(set: set, all: set.rhythm.peaks, v3bFeatures: input,
+                                          v3bDelta: fallback, track: track)
         return set
     }
 
@@ -185,12 +187,14 @@ struct Track {
     private var raw: [Move] = []
     private var frames: [Move] = []
     private var active: [Float] = []        // set probability of the same frames
+    private var reps: [Float] = []          // rep spike probability of the same frames
     private var first = 0           // frame number of frames[0]
 
     /// A frame is the mean of three, so it is complete once the next one arrives.
     /// While a set is open nothing is dropped (keep is nil), because its first repetition is checked at the end.
-    mutating func add(_ motion: [Float], _ probability: Float = 1, keep: Int?) {
+    mutating func add(_ motion: [Float], _ probability: Float = 1, rep: Float = 0, keep: Int?) {
         active.append(probability)
+        reps.append(rep)
         var m = Move()
         for i in 0..<6 { m[i] = Double(motion[i]) / (i < 3 ? 0.3 : 1.5) }
         if raw.isEmpty { raw = [m] }
@@ -202,6 +206,7 @@ struct Track {
             let old = frames.count - keep
             frames.removeFirst(old)
             active.removeFirst(old)
+            reps.removeFirst(old)
             first += old
         }
     }
@@ -349,13 +354,18 @@ enum V3B {
     ]
     private static let bias: [Double] = [-1.2189347180368888, 2.337508793634054, -1.1185740755971674]
 
-    static func delta(_ input: [Double]?) -> Int {
-        guard let x = input, x.count == mean.count, x.allSatisfy(\.isFinite) else { return 0 }
+    static func rawLogits(_ x: [Double]) -> [Double] {
         var logits = bias
         for i in x.indices {
             let z = min(4.0, max(-4.0, (x[i] - mean[i]) / scale[i]))
             for k in logits.indices { logits[k] += z * weights[k][i] }
         }
+        return logits
+    }
+
+    static func delta(_ input: [Double]?) -> Int {
+        guard let x = input, x.count == mean.count, x.allSatisfy(\.isFinite) else { return 0 }
+        let logits = rawLogits(x)
         guard let k = logits.indices.max(by: { logits[$0] < logits[$1] }) else { return 0 }
         let denominator = logits.reduce(0.0) { $0 + exp($1 - logits[k]) }
         return 1.0 / denominator >= 0.55 ? k - 1 : 0
@@ -409,5 +419,18 @@ extension Track {
         let lo = bound(a), hi = bound(b)
         guard hi > lo else { return 0 }
         return active[lo..<hi].reduce(0.0) { $0 + Double($1) } / Double(hi - lo)
+    }
+
+    /// Closed-set prefix for V6 recount. Repeats the last smoothed motion frame at closure.
+    func recountWindow(from startFrame: Int) -> (motion: [[Float]], active: [Float], rep: [Float], offset: Int)? {
+        let lo = max(first, startFrame)
+        let idx = lo - first
+        guard idx >= 0, frames.count - idx > 2,
+              active.count == frames.count + 1, reps.count == active.count else { return nil }
+        var motion = frames[idx..<frames.count].map { m in
+            [Float(m[0]), Float(m[1]), Float(m[2]), Float(m[3]), Float(m[4]), Float(m[5])]
+        }
+        motion.append(motion[motion.count - 1])
+        return (motion, Array(active[idx..<active.count]), Array(reps[idx..<reps.count]), lo)
     }
 }
