@@ -397,6 +397,8 @@ var close = SetLog([LoggedSet(found: asked, start: .now, end: .now)])
 precondition(close.sets[0].otherCount == 7)
 close.setReps(7, for: close.sets[0].id)
 precondition(close.sets[0].otherCount == nil)
+close.setReps(asked.repTimes.count, for: close.sets[0].id)
+precondition(close.sets[0].otherCount == nil)
 // Slower last repetitions are reported only when clear, and never for a count someone changed.
 func paced(_ gaps: [Double]) -> LoggedSet {
     let times = gaps.reduce(into: [0.0]) { $0.append($0.last! + $1) }
@@ -410,6 +412,25 @@ tired.setRepsLeft("1", for: tired.sets[0].id)
 precondition(tired.sets[0].effort == "1 left · slowed 40%")
 tired.setReps(8, for: tired.sets[0].id)
 precondition(tired.sets[0].effort == "1 left")
+// V3B countDelta: legacy JSON stays readable, and manual edits never resurrect suppressed badges.
+do {
+    let legacySet = try JSONDecoder().decode(LoggedSet.self, from: JSONEncoder().encode(tired.sets[0]))
+    var rawObj = try JSONSerialization.jsonObject(with: JSONEncoder().encode(legacySet)) as! [String: Any]
+    rawObj.removeValue(forKey: "repsEdited")
+    let decodedLegacy = try JSONDecoder().decode(LoggedSet.self, from: JSONSerialization.data(withJSONObject: rawObj))
+    precondition(decodedLegacy.repsEdited == nil && decodedLegacy.detected.countDelta == nil)
+    for delta in [1, -1] {
+        let times = [0.0, 3, 6, 9, 12.2, 16.2, 20.6, 25.0]
+        let d = DetectedSet(start: 0, end: 60, repTimes: times, guesses: [], evidence: [], features: [], samples: [], lean: -delta, countDelta: delta)
+        var v3log = SetLog([LoggedSet(found: d, start: .now, end: .now)])
+        let id = v3log.sets[0].id
+        precondition(v3log.sets[0].reps == times.count + delta)
+        precondition(v3log.sets[0].otherCount == nil && v3log.sets[0].slowdown == nil)
+        v3log.setReps(times.count, for: id)
+        precondition(v3log.sets[0].reps == times.count && v3log.sets[0].repsEdited == true)
+        precondition(v3log.sets[0].otherCount == nil && v3log.sets[0].slowdown == nil)
+    }
+}
 _ = tired.setLoad(Load(weight: 10), for: tired.sets[0].id)
 precondition(tired.total(eachSide: []) == (8, 80) && tired.total(eachSide: ["Exercise"]) == (16, 160))
 // One arm at a time is kept per set, so changing the habit leaves earlier sets alone.
@@ -464,7 +485,10 @@ for path in CommandLine.arguments.dropFirst(2) where path.hasSuffix(".motion") {
     let (header, samples) = MotionArchive.decode(try Data(contentsOf: URL(fileURLWithPath: path)))!
     print((path as NSString).lastPathComponent, header.start, samples.count, "samples")
     for set in replay(samples, WristFrame(rightWrist: header.rightWrist, turned: header.crownLeft)) {
-        print(" ", header.start.addingTimeInterval(set.start - header.uptime), set.guesses[0].name, "\(Int(set.guesses[0].probability * 100))%", "x\(set.repTimes.count)")
+        let logged = set.repTimes.count + (set.countDelta ?? 0)
+        let delta = set.countDelta ?? 0
+        let note = delta != 0 ? " (peaks: \(set.repTimes.count), delta: \(delta > 0 ? "+" : "")\(delta))" : ""
+        print(" ", header.start.addingTimeInterval(set.start - header.uptime), set.guesses[0].name, "\(Int(set.guesses[0].probability * 100))%", "x\(logged)\(note)")
     }
 }
 for path in CommandLine.arguments.dropFirst(2) where path.hasSuffix(".csv") {
@@ -482,5 +506,10 @@ for path in CommandLine.arguments.dropFirst(2) where path.hasSuffix(".csv") {
     let sets = replay(samples, left)
     let truth = rows[1][column(rows, "completed_reps")]
     print((path as NSString).lastPathComponent, rows[1][0], truth, "->",
-          sets.map { "\($0.guesses[0].name) \(Int($0.guesses[0].probability * 100))% x\($0.repTimes.count)" })
+          sets.map {
+              let logged = $0.repTimes.count + ($0.countDelta ?? 0)
+              let d = $0.countDelta ?? 0
+              let note = d != 0 ? " (peaks: \($0.repTimes.count), delta: \(d > 0 ? "+" : "")\(d))" : ""
+              return "\($0.guesses[0].name) \(Int($0.guesses[0].probability * 100))% x\(logged)\(note)"
+          })
 }

@@ -15,13 +15,19 @@ struct LoggedSet: Identifiable, Codable {
     var loadTyped: Bool?            // the weight was set for this very set, not carried over
     var eachSide: Bool?             // one arm at a time; nil follows what is remembered for the exercise
     var before: String?             // the name it had until the last change
+    var repsEdited: Bool?           // nil in legacy drafts; true once the user edits reps
 
     var needsCheck: Bool { !sure && !confirmed }
     var title: String { needsCheck ? exercise + "?" : exercise }
 
+    /// A corrected count has no one-to-one match with the detected peaks.
+    private var usesOriginalPeaks: Bool {
+        repsEdited != true && (detected.countDelta ?? 0) == 0 && reps == detected.repTimes.count
+    }
+
     /// The count this set may also have had, until someone changes it.
     var otherCount: Int? {
-        guard let lean = detected.lean, lean != 0, reps == detected.repTimes.count else { return nil }
+        guard usesOriginalPeaks, let lean = detected.lean, lean != 0 else { return nil }
         return reps + lean
     }
 
@@ -42,7 +48,7 @@ struct LoggedSet: Identifiable, Codable {
     /// Tired muscles slow down, but so does a pause, so this is a fact and not a verdict.
     var slowdown: Int? {
         let t = detected.repTimes
-        guard reps == t.count, t.count >= 5 else { return nil }
+        guard usesOriginalPeaks, t.count >= 5 else { return nil }
         let gaps = zip(t.dropFirst(), t).map { $0 - $1 }, n = gaps.count
         let early = gaps.prefix(max(2, n / 2)).sorted(), usual = (early[(early.count - 1) / 2] + early[early.count / 2]) / 2
         let last = gaps.suffix(2), slower = (last.reduce(0, +) / 2 / usual - 1) * 100
@@ -61,7 +67,8 @@ struct LoggedSet: Identifiable, Codable {
 extension LoggedSet {
     init(found: DetectedSet, start: Date, end: Date) {
         let (name, sure) = Self.name(from: found.guesses, doubt: found.doubt ?? false)
-        self.init(detected: found, start: start, end: end, exercise: name, reps: found.repTimes.count, sure: sure)
+        self.init(detected: found, start: start, end: end, exercise: name,
+                  reps: found.repTimes.count + (found.countDelta ?? 0), sure: sure)
     }
 
     init(byHand exercise: String, reps: Int, load: Load?, at date: Date) {
@@ -171,6 +178,7 @@ struct SetLog {
     mutating func setReps(_ reps: Int, for id: UUID) {
         guard let i = sets.firstIndex(where: { $0.id == id }) else { return }
         sets[i].reps = min(500, max(0, reps))
+        sets[i].repsEdited = true
     }
 
     mutating func setRepsLeft(_ left: String?, for id: UUID) {

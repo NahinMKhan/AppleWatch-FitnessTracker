@@ -51,6 +51,7 @@ struct SetTracker {
         var features: [Double]
         var weight = 0.0
         var confirmed = false
+        var countDelta = 0      // final log only, never modify the peak sequence
         var lean = 0            // -1 or 1 when there may be one repetition fewer or more
     }
 
@@ -130,6 +131,9 @@ struct SetTracker {
         previous = name(set)
         let checked = edges(peaks)
         (set.reps, set.lean) = (checked.peaks.map(\.frame), checked.lean)
+        let input = V3B.features(kept: checked.peaks, raw: peaks, all: set.rhythm.peaks,
+                                 lean: set.lean, track: track, points: tuning.points)
+        set.countDelta = V3B.delta(input)
         return set
     }
 
@@ -253,7 +257,7 @@ struct Rhythm {
     /// 0.56 to 9.6 seconds per repetition.
     private static let periods = (0..<18).map { log(3.5 * pow(60 / 3.5, Double($0) / 17)) }
     private struct Link { let from: Int; let extra, gap: Double }
-    private var peaks: [SetTracker.Peak] = []
+    fileprivate private(set) var peaks: [SetTracker.Peak] = []
     private var odds: [Double] = []
     private var links: [[Link]] = []    // to each peak, from the ones it may follow
     var isEmpty: Bool { peaks.isEmpty }
@@ -298,5 +302,116 @@ struct Rhythm {
         let heights = first.map { odds[$0] }.sorted(), n = heights.count
         let usual = (heights[(n - 1) / 2] + heights[n / 2]) / 2
         return (steadiest(t.bias - t.level * (usual - t.usual), t.steady).0.map { peaks[$0] }, evidence)
+    }
+}
+
+/// Correct the logged count by at most one once the set closes. These frozen coefficients
+/// were fit on public training recordings. The three output classes are -1, 0 and +1.
+/// The watch keeps the live estimates and peak timestamps regardless of this decision.
+enum V3B {
+    private static let mean: [Double] = [
+        2.6694613521443187, 0.08062933347503559, 1.1708040153832044, 0.9919856201582524,
+        1.0184423562947151, 1.6435088867492358, -0.20551869930143524, -0.5645868641772133,
+        0.8246834863310681, 0.9482136639028877, 0.238530411300808, 0.29644235292767074,
+        0.7801806208100308, 0.6578336226031388, 0.17973337187315444, 0.06113710859643798,
+        0.06394910121541932, 0.02413797985627748, 0.7218346029436291, 0.09893822393822393,
+        0.013513513513513514, 0.07239382239382239, 0.028474903474903474
+    ]
+    private static let scale: [Double] = [
+        0.3847276259521894, 0.1, 0.3334255871041327, 0.10908922184516687,
+        0.13604826567864042, 0.46359320532363857, 0.5575345018167532, 0.6371220743359851,
+        0.19923709863070155, 0.1, 0.18011214263675304, 0.29786304871616326,
+        0.2323798218945936, 0.2659358769284397, 0.29070489408390715, 0.27204659294670824,
+        0.12062943374844004, 0.1, 0.7823153313864737, 0.2985790544934102,
+        0.11545951007185512, 0.25913887564978405, 0.1663252336448057
+    ]
+    private static let weights: [[Double]] = [
+        [
+            -0.15788883708877754, 0.20923075979432254, 0.12163869955289684, 0.11393637327901462,
+            -0.052848891361098965, 0.0909918591776468, -0.2297479366372657, -0.2741041133504721,
+            -0.6036045782615768, -0.1925562697340055, 0.0795298865528496, -0.6742456505336896,
+            -0.16491115941163176, -0.2332119675307796, -0.22874505389642377, -0.0739304573649677,
+            -0.08904362364611526, -0.19189989911499392, -0.2531895157156823, -0.10647673888277318,
+            -0.0681251353141738, 0.13831665682901, 0.08738962298103382
+        ],
+        [
+            -0.03720473655821392, -0.19355530254824949, 0.044096596462037445, 0.01595856819974904,
+            0.013383834224451958, 0.058159729816004535, 0.05964815970066232, 0.02535518316901344,
+            0.058430073958458714, 0.06200139874741776, -0.07449452303702363, -0.21603040248021083,
+            0.09970464801066645, -0.08113891342750244, -0.024022973266730713, -0.09122861176286293,
+            -0.07071798363379243, -0.2756405297837858, 0.04891110597677417, 0.05219598415387996,
+            0.17585003301052385, -0.0321436443951623, -0.13535949635688085
+        ],
+        [
+            0.19509357364699165, -0.015675457246072968, -0.16573529601493442, -0.12989494147876385,
+            0.03946505713664699, -0.14915158899365125, 0.1700997769366032, 0.24874893018145855,
+            0.5451745043031166, 0.13055487098658788, -0.005035363515825833, 0.8902760530138993,
+            0.06520651140096521, 0.31435088095828184, 0.25276802716315444, 0.16515906912783057,
+            0.1597616072799076, 0.46754042889877945, 0.2042784097389082, 0.05428075472889331,
+            -0.10772489769634991, -0.10617301243384776, 0.047969873375847176
+        ]
+    ]
+    private static let bias: [Double] = [-1.2189347180368888, 2.337508793634054, -1.1185740755971674]
+
+    static func delta(_ input: [Double]?) -> Int {
+        guard let x = input, x.count == mean.count, x.allSatisfy(\.isFinite) else { return 0 }
+        var logits = bias
+        for i in x.indices {
+            let z = min(4.0, max(-4.0, (x[i] - mean[i]) / scale[i]))
+            for k in logits.indices { logits[k] += z * weights[k][i] }
+        }
+        guard let k = logits.indices.max(by: { logits[$0] < logits[$1] }) else { return 0 }
+        let denominator = logits.reduce(0.0) { $0 + exp($1 - logits[k]) }
+        return 1.0 / denominator >= 0.55 ? k - 1 : 0
+    }
+
+    static func features(kept: [SetTracker.Peak], raw: [SetTracker.Peak], all: [SetTracker.Peak],
+                         lean: Int, track: Track, points: Int) -> [Double]? {
+        guard kept.count >= 3, points >= 2, !raw.isEmpty else { return nil }
+        func median(_ x: [Double]) -> Double {
+            let s = x.sorted(), n = s.count
+            return (s[(n - 1) / 2] + s[n / 2]) / 2
+        }
+        let at = kept.map { Double($0.frame) }
+        let n = at.count, start = at[0], stop = at[n - 1]
+        let gaps = zip(at.dropFirst(), at).map { $0 - $1 }
+        guard let largest = gaps.max(), gaps.allSatisfy({ $0 > 0 }) else { return nil }
+        let gap = median(gaps)
+        let average = gaps.reduce(0.0, +) / Double(gaps.count)
+        let variance = gaps.reduce(0.0) { $0 + ($1 - average) * ($1 - average) } / Double(gaps.count)
+        let odds = kept.map(\.odds), typical = median(odds)
+        let shape = track.usual(Array(at.dropLast()), points)
+        func peak(_ target: Double) -> Double {
+            var top = 0.0
+            for p in all {
+                let weight = max(0.0, 1 - abs(Double(p.frame) - target) / (0.5 * gap))
+                top = max(top, Double(p.height) * weight)
+            }
+            return top
+        }
+        // Keep the 23 features in training order. Use the post-edges chain for all but drop flags.
+        return [
+            log(gap), variance.squareRoot() / gap, largest / gap, gaps[0] / gap,
+            gaps[n - 2] / gap, typical, odds[0] - typical, odds[n - 1] - typical,
+            track.v3Activity(start - gap, start), track.v3Activity(at[n - 2], stop),
+            track.v3Activity(start - 2 * gap, start - gap), track.v3Activity(stop, stop + gap),
+            track.match(shape, start - gap, start), track.match(shape, at[n - 2], stop),
+            track.match(shape, start - 2 * gap, start - gap), track.match(shape, stop, stop + gap),
+            peak(start - gap), peak(stop + gap), odds.min()!,
+            raw[0].frame != kept[0].frame ? 1 : 0, raw[raw.count - 1].frame != kept[n - 1].frame ? 1 : 0,
+            lean < 0 ? 1 : 0, lean > 0 ? 1 : 0
+        ]
+    }
+}
+
+extension Track {
+    /// Python uses round-to-even and a half-open slice, unlike the stock inclusive alive().
+    fileprivate func v3Activity(_ a: Double, _ b: Double) -> Double {
+        func bound(_ x: Double) -> Int {
+            min(active.count, max(0, Int(x.rounded(.toNearestOrEven)) - first))
+        }
+        let lo = bound(a), hi = bound(b)
+        guard hi > lo else { return 0 }
+        return active[lo..<hi].reduce(0.0) { $0 + Double($1) } / Double(hi - lo)
     }
 }

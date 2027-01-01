@@ -164,6 +164,7 @@ struct DetectedSet: Codable {
     var doubt: Bool?                // ask, although the first guess scores well
     var lean: Int?                  // -1 or 1 when there may be one repetition fewer or more
     var grip: Grip?
+    var countDelta: Int?            // nil in legacy logs and manual sets
 }
 
 /// Everything the watch does with motion, free of UI and Core Motion so the
@@ -329,7 +330,7 @@ final class WorkoutEngine {
         return DetectedSet(start: start, end: end, repTimes: set.reps.map(time), guesses: guesses, evidence: evidence, features: features,
                            samples: samples.filter { $0.uptime >= start && $0.uptime <= end },
                            doubt: memory.doubts(guesses, score: evidence, features: features, names: net.names, previous: previous, grip: grip),
-                           lean: set.lean, grip: grip)
+                           lean: set.lean, grip: grip, countDelta: set.countDelta)
     }
 
     /// Rest is not stored. Keep the open set, or just enough to back-date one.
